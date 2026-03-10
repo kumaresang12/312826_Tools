@@ -1,0 +1,114 @@
+tool: tools.rfp.generateSummary
+version: '1.0.0'
+description: 'Generate a proposal PPTX from chat history, agent outputs, and MinIO document URLs. Three inputs; LLM creates structured summaries and a 14-slide corporate proposal deck. Supported docs: doc/docx, xls/xlsx, pdf, text, csv, md.'
+input_schema:
+  type: object
+  additionalProperties: false
+  required: ['tenant_id', 'region', 'classification_context', 'idempotency_key', 'params']
+  properties:
+    tenant_id:
+      type: string
+      description: 'Tenant identifier for artifact storage prefix.'
+      default: 'acme'
+    region:
+      type: string
+      description: 'Execution region.'
+    classification_context:
+      type: string
+      description: 'Data classification context (e.g. CONFIDENTIAL, RESTRICTED).'
+    idempotency_key:
+      type: string
+      description: 'Idempotency key for safe retries.'
+    trace_id:
+      type: ['string', 'null']
+      description: 'Optional trace ID for observability.'
+      default: null
+    hub_run_id:
+      type: ['string', 'null']
+      description: 'Optional hub run ID.'
+      default: null
+    params:
+      description: 'Provide at least one of: chat_history, agent_outputs, document_urls.'
+      allOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            chat_history:
+              type: array
+              description: 'Chat context as [{role, content}] items.'
+              items:
+                type: object
+                additionalProperties: true
+                properties:
+                  role:
+                    type: string
+                  content:
+                    type: string
+            agent_outputs:
+              description: 'Agent outputs containing charts, flow/journey structures, and image references.'
+              anyOf:
+                - type: object
+                - type: array
+            document_urls:
+              type: array
+              description: 'MinIO URLs for documents (doc/docx, xls/xlsx, pdf, text, csv, md).'
+              items:
+                type: string
+                minLength: 1
+            filename:
+              type: string
+              description: 'Output PPTX filename.'
+              default: 'proposal_summary.pptx'
+            template_path:
+              type: string
+              description: 'Optional explicit template path (.pptx/.potx). If omitted, default template discovery is used.'
+            tenant_id:
+              type: string
+              description: 'Optional tenant override used in tool logic.'
+              default: 'acme'
+            extract_model:
+              type: string
+              description: 'Optional extraction model override for map-step evidence claim extraction.'
+            synthesis_model:
+              type: string
+              description: 'Optional synthesis model override for reduce-step correlated summary generation.'
+            fallback_model:
+              type: string
+              description: 'Optional fallback text model if multimodal extraction/synthesis fails.'
+            temperature:
+              type: number
+              minimum: 0
+              maximum: 1
+              description: 'LLM sampling temperature. Uses LLM_TEMPERATURE env when omitted. Some models (e.g. Azure GPT-5) only support 1.'
+              default: 1
+            max_tokens:
+              type: integer
+              minimum: 512
+              maximum: 8000
+              default: 2500
+        - anyOf:
+            - required: ['chat_history']
+            - required: ['agent_outputs']
+            - required: ['document_urls']
+examples:
+  - tenant_id: 'acme'
+    region: 'us-east-1'
+    classification_context: 'CONFIDENTIAL'
+    idempotency_key: 'rfp-generate-summary-001'
+    trace_id: null
+    hub_run_id: null
+    params:
+      chat_history:
+        - role: 'user'
+          content: 'Need proposal deck for modernization program.'
+        - role: 'assistant'
+          content: 'Share current state and KPI constraints.'
+      agent_outputs:
+        charts:
+          - title: 'Cost trend'
+            labels: ['Q1', 'Q2', 'Q3']
+            values: [10, 13, 12]
+      document_urls:
+        - 'https://minio.local/presigned/object1'
+      filename: 'acme_generate_proposal_ppt.pptx'
+      # synthesis_model / extract_model / fallback_model: omit to use LLM_MODEL from env (e.g. groq/llama-3.3-70b-versatile)

@@ -1,0 +1,97 @@
+tool: tools.rfp.proposalPpt
+version: '1.0.0'
+description: 'ToolResult output for PPTX generation.'
+output_schema:
+  type: object
+  required:
+    - tool_id
+    - tool_version
+    - schema_version
+    - artifact_refs
+    - lineage_record_id
+    - metrics
+  properties:
+    tool_id:
+      type: string
+      description: 'Tool namespace identifier.'
+    tool_version:
+      type: string
+      description: 'Tool version.'
+    schema_version:
+      type: string
+      description: 'Output schema version.'
+    artifact_refs:
+      type: array
+      items:
+        type: string
+      description: 'Presigned URLs or object paths for stored artifacts.'
+    lineage_record_id:
+      type: string
+      description: 'Lineage record ID when persisted to Postgres.'
+    metrics:
+      type: object
+      required:
+        - location
+        - slides_created
+        - method
+        - filename
+      additionalProperties: true
+      properties:
+        location:
+          type: string
+          enum: ['minio', 'filesystem']
+        slides_created:
+          type: integer
+        method:
+          type: string
+          enum: ['LLM', 'NOLLM']
+        filename:
+          type: string
+        stored:
+          type: boolean
+        provider:
+          type: string
+          enum: ['minio']
+        bucket:
+          type: string
+        key:
+          type: string
+        endpoint:
+          type: string
+        output_path:
+          type: string
+        artifact_storage_prefix:
+          type: string
+        path:
+          type: string
+        llm_reason:
+          type: string
+        error:
+          type: string
+    bucket:
+      type: string
+      description: 'Object store bucket when stored in MinIO/S3.'
+    key:
+      type: string
+      description: 'Object store key when stored in MinIO/S3.'
+examples:
+  - tool_id: 'tools.rfp.proposalPpt'
+    tool_version: '1.0.0'
+    schema_version: '1.0.0'
+    artifact_refs:
+      - 'http://localhost:9000/artifacts-us-east/tools.rfp.proposalPpt/acme/output_20250101_120000_LLM.pptx?X-Amz-Algorithm=AWS4-HMAC-SHA256&...'
+    lineage_record_id: 'lineage_123'
+    metrics:
+      location: 'minio'
+      slides_created: 6
+      method: 'LLM'
+      filename: 'output_20250101_120000_LLM.pptx'
+      stored: true
+      provider: 'minio'
+      bucket: 'artifacts-us-east'
+      key: 'tools.rfp.proposalPpt/acme/output_20250101_120000_LLM.pptx'
+      endpoint: 'localhost:9000'
+      output_path: 'artifacts-us-east/tools.rfp.proposalPpt/acme/output_20250101_120000_LLM.pptx'
+      artifact_storage_prefix: 'tools.rfp.proposalPpt/acme'
+    bucket: 'artifacts-us-east'
+    key: 'tools.rfp.proposalPpt/acme/output_20250101_120000_LLM.pptx'

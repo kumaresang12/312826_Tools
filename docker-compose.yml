@@ -1,0 +1,116 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    container_name: reinvention_ai-api
+    restart: unless-stopped
+    ports:
+      - '8000:8000'
+    environment:
+      - DATABASE_URL=postgresql://reinvention_ai:reinvention_ai@db:5432/reinvention_ai
+      - REDIS_URL=redis://redis:6379/0
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=reinvention_ai
+      - MINIO_SECRET_KEY=reinvention_ai
+      - MINIO_BUCKET_NAME=artifacts-us-east
+      - MCP_URL=http://mcp-server:8025
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - .:/app
+
+  db:
+    image: postgres:16-alpine
+    container_name: skyhigh-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: reinvention_ai
+      POSTGRES_PASSWORD: reinvention_ai
+      POSTGRES_DB: reinvention_ai
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - '6025:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U reinvention_ai']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: reinvention_ai-redis
+    restart: unless-stopped
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: reinvention_ai
+      MINIO_ROOT_PASSWORD: reinvention_ai
+    ports:
+      - 9000:9000
+      - 9001:9001
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:9000/minio/health/live']
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mcp-server:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.mcp
+    container_name: reinvention_ai-mcp
+    restart: unless-stopped
+    ports:
+      - '8025:8025'
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    volumes:
+      - .:/app
+    environment:
+      - DATABASE_URL=postgresql://reinvention_ai:reinvention_ai@db:5432/reinvention_ai
+      - REDIS_URL=redis://redis:6379/0
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_PUBLIC_ENDPOINT=44.201.20.206:9000
+      - MINIO_ACCESS_KEY=reinvention_ai
+      - MINIO_SECRET_KEY=reinvention_ai
+      - MINIO_BUCKET=artifacts-us-east
+      - MINIO_PRESIGN_EXPIRES=43200
+      - MINIO_SECURE=false
+
+      - MCP_REGISTER_STANDARD_TOOLS_FROM_DB=true
+      - MCP_REGISTER_STANDARD_TOOLS_FROM_DB=true
+      - LLM_API_BASE=https://riai-sandbox-eus2-openai.openai.azure.com/
+      - LLM_API_KEY=${LLM_API_KEY}
+      - LLM_MODEL=${LLM_MODEL}
+      - LLM_API_VERSION=2024-12-01-preview
+      - LLM_DEPLOYMENT=gpt-5.2-chat
+      - LLM_TEMPERATURE=1
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data: null

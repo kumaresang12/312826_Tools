@@ -1,0 +1,26 @@
+# MCP server deps (subset of packages/tools/requirements.txt; keep in sync)
+fastapi
+fastmcp
+uvicorn
+starlette
+sqlalchemy
+pydantic
+pydantic-settings
+python-dotenv
+redis
+minio
+asyncpg
+httpx
+structlog
+jsonschema
+pyyaml
+python-pptx
+python-docx
+pdfplumber
+pandas
+openpyxl
+xlrd
+litellm
+groq
+openai
+anthropic
