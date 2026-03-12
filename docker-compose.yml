@@ -102,7 +102,6 @@ services:
       - MINIO_SECURE=false
 
       - MCP_REGISTER_STANDARD_TOOLS_FROM_DB=true
-      - MCP_REGISTER_STANDARD_TOOLS_FROM_DB=true
       - LLM_API_BASE=https://riai-sandbox-eus2-openai.openai.azure.com/
       - LLM_API_KEY=${LLM_API_KEY}
       - LLM_MODEL=${LLM_MODEL}
