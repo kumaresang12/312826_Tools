@@ -1,0 +1,30 @@
+tool: tools.rfp.proposalPpt
+version: '1.0.0'
+description: 'Create a PPTX from text and store it.'
+input_schema:
+  type: object
+  additionalProperties: false
+  oneOf:
+    - required: ['text']
+    - required: ['text_file']
+  properties:
+    text:
+      type: string
+      description: 'Raw text to convert into slides.'
+    text_file:
+      type: string
+      description: 'Path to a UTF-8 text file containing slide content.'
+    filename:
+      type: string
+      default: 'output.pptx'
+      description: 'Output filename (suffix can be .pptx).'
+    template_path:
+      type: string
+      description: 'Optional path to a .potx or .pptx template.'
+    max_words_per_slide:
+      type: integer
+      default: 75
+      description: 'Deprecated; LLM decides optimal content length.'
+examples:
+  - text: 'Quarterly results overview...'
+    filename: 'q1_summary.pptx'
