@@ -37,7 +37,6 @@ class RedisClient:
 
     def exists(self, key: str) -> bool:
         """Check if a key exists"""
-        print("Exists >>>", key)
         return self.client.exists(key) > 0
 
     def delete(self, key: str) -> bool:
