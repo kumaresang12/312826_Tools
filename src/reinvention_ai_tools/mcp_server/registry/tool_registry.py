@@ -63,16 +63,6 @@ class ToolRegistry:
         """Get all registered tool names."""
         return list(self._tools.keys())
 
-    def to_openai_format(self, names: list[str] | None = None) -> list[dict]:
-        """Convert tools to OpenAI function calling format."""
-        tools = self.list() if names is None else [self.get(n) for n in names if self.has(n)]
-        return [t.to_openai_format() for t in tools if t]
-
-    def to_anthropic_format(self, names: list[str] | None = None) -> list[dict]:
-        """Convert tools to Anthropic tool use format."""
-        tools = self.list() if names is None else [self.get(n) for n in names if self.has(n)]
-        return [t.to_anthropic_format() for t in tools if t]
-
     def clear(self) -> None:
         """Clear all registered tools."""
         self._tools.clear()
@@ -470,53 +460,6 @@ async def register_standard_tools_from_db_async() -> None:
 _tools_registered = False
 
 
-def _register_correlated_summary_tool() -> None:
-    """Register CorrelatedSummaryTool (tools.rfp.generateSummary) so it works without DB."""
-    # If DB-driven registration is enabled, generateSummary should come from DB, not a local fallback.
-    # This prevents confusing double-registration and ensures source-of-truth is the registry table.
-    db_enabled = os.getenv("MCP_REGISTER_STANDARD_TOOLS_FROM_DB", "true").lower() in {"1", "true", "yes"}
-    if db_enabled:
-        return
-    if _global_registry.has("tools.rfp.generateSummary"):
-        return
-    try:
-        from ..tools_jtbd.tool_rfp_generate_summary.correlated_summary import (
-            create_correlated_summary_tool,
-        )
-
-        tool_instance = create_correlated_summary_tool()
-        register_standard_tool_instance(tool_instance)
-        logger.info("correlated_summary_tool_registered", tool_id=tool_instance.NAMESPACE)
-    except Exception as exc:
-        logger.warning("correlated_summary_tool_registration_failed", error=str(exc))
-
-
-def _register_docx_to_text_tool() -> None:
-    """Register DocxToTextTool (tools.rfp.docxToText) so it works without DB."""
-    if _global_registry.has("tools.rfp.docxToText"):
-        return
-    try:
-        from ..tools_jtbd.docx_to_txt import create_docx_to_text_tool
-
-        tool_instance = create_docx_to_text_tool()
-        register_standard_tool_instance(tool_instance)
-        logger.info("docx_to_text_tool_registered", tool_id=tool_instance.NAMESPACE)
-    except Exception as exc:
-        logger.warning("docx_to_text_tool_registration_failed", error=str(exc))
-
-
-def _register_proposal_ppt_tool() -> None:
-    """Register tools.rfp.proposalPpt so it works without DB."""
-    if _global_registry.has("tools.rfp.proposalPpt"):
-        return
-    try:
-        from ..tools_jtbd.text_to_pptx import text_to_pptx
-
-        _global_registry.register(text_to_pptx)
-    except Exception as exc:
-        logger.warning("proposal_ppt_tool_registration_failed", error=str(exc))
-
-
 def register_tools() -> None:
     """Manually register all tools with proper initialization. Sync; use register_tools_async when in async context."""
     global _tools_registered
@@ -524,14 +467,8 @@ def register_tools() -> None:
         return
     _tools_registered = True
 
-    # Prefer DB as source-of-truth when enabled, then fall back to local implementations
-    # for a predictable minimum tool set.
+    # Prefer DB as source-of-truth for production tool registration.
     register_standard_tools_from_db_sync()
-
-    # Fallback local tools (only if DB didn't register them)
-    _register_proposal_ppt_tool()
-    _register_docx_to_text_tool()
-    _register_correlated_summary_tool()
 
 
 async def register_tools_async() -> None:
@@ -541,11 +478,5 @@ async def register_tools_async() -> None:
         return
     _tools_registered = True
 
-    # Prefer DB as source-of-truth when enabled, then fall back to local implementations
-    # for a predictable minimum tool set.
+    # Prefer DB as source-of-truth for production tool registration.
     await register_standard_tools_from_db_async()
-
-    # Fallback local tools (only if DB didn't register them)
-    _register_proposal_ppt_tool()
-    _register_docx_to_text_tool()
-    _register_correlated_summary_tool()

@@ -38,53 +38,6 @@ class Tool:
         """Allow calling a Tool instance like its wrapped function."""
         return await self.execute(**kwargs)
 
-    def to_openai_format(self) -> dict[str, Any]:
-        """Convert to OpenAI function calling format."""
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        param.name: {
-                            "type": param.type,
-                            "description": param.description,
-                        }
-                        for param in self.schema.parameters
-                    },
-                    "required": [
-                        param.name
-                        for param in self.schema.parameters
-                        if param.required
-                    ],
-                },
-            },
-        }
-
-    def to_anthropic_format(self) -> dict[str, Any]:
-        """Convert to Anthropic tool use format."""
-        return {
-            "name": self.name,
-            "description": self.description,
-            "input_schema": {
-                "type": "object",
-                "properties": {
-                    param.name: {
-                        "type": param.type,
-                        "description": param.description,
-                    }
-                    for param in self.schema.parameters
-                },
-                "required": [
-                    param.name
-                    for param in self.schema.parameters
-                    if param.required
-                ],
-            },
-        }
-
 
 def tool(
     name: str | None = None,

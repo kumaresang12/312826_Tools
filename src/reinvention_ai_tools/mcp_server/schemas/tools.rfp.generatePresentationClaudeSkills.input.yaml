@@ -1,0 +1,161 @@
+tool: tools.rfp.generatePresentationClaudeSkills
+version: '1.0.0'
+description: 'Generate a PPTX using Azure Foundry Claude skills from mixed inputs (documents, URLs, uploads, chat history, agent outputs, images).'
+input_schema:
+  type: object
+  additionalProperties: false
+  required: ['tenant_id', 'region', 'classification_context', 'idempotency_key', 'params']
+  properties:
+    tenant_id:
+      type: string
+      description: 'Tenant identifier for artifact storage prefix.'
+      default: 'acme'
+    region:
+      type: string
+      description: 'Execution region.'
+    classification_context:
+      type: string
+      description: 'Data classification context (e.g. CONFIDENTIAL, RESTRICTED).'
+    idempotency_key:
+      type: string
+      description: 'Idempotency key for safe retries.'
+    trace_id:
+      type: ['string', 'null']
+      description: 'Optional trace ID for observability.'
+      default: null
+    hub_run_id:
+      type: ['string', 'null']
+      description: 'Optional hub run ID.'
+      default: null
+    params:
+      description: 'Provide at least one of: chat_history, agent_outputs, document_urls, document_uploads, image_inputs.'
+      allOf:
+        - type: object
+          additionalProperties: false
+          properties:
+            chat_history:
+              type: array
+              description: 'Chat context as [{role, content}] items.'
+              items:
+                type: object
+                additionalProperties: true
+                properties:
+                  role:
+                    type: string
+                  content:
+                    type: string
+            agent_outputs:
+              description: 'Agent outputs containing charts, flow/journey structures, and image references.'
+              anyOf:
+                - type: object
+                - type: array
+            document_urls:
+              type: array
+              description: 'Document URLs or MinIO bucket/key paths.'
+              items:
+                type: string
+                minLength: 1
+            document_uploads:
+              type: array
+              description: 'Uploaded documents as base64.'
+              items:
+                type: object
+                additionalProperties: false
+                required: ['filename', 'content_base64']
+                properties:
+                  filename:
+                    type: string
+                    minLength: 1
+                  content_base64:
+                    type: string
+                    minLength: 1
+                  content_type:
+                    type: string
+                  source_label:
+                    type: string
+            image_inputs:
+              type: array
+              description: 'Image inputs by URL or base64.'
+              items:
+                type: object
+                additionalProperties: false
+                properties:
+                  url:
+                    type: string
+                  content_base64:
+                    type: string
+                  content_type:
+                    type: string
+                  filename:
+                    type: string
+                anyOf:
+                  - required: ['url']
+                  - required: ['content_base64']
+            template_path:
+              type: string
+              description: 'Optional explicit template path (.pptx/.potx).'
+            template_url:
+              type: string
+              description: 'Optional template URL or MinIO path.'
+            template_upload:
+              type: object
+              description: 'Optional template upload as base64.'
+              additionalProperties: false
+              required: ['filename', 'content_base64']
+              properties:
+                filename:
+                  type: string
+                  minLength: 1
+                content_base64:
+                  type: string
+                  minLength: 1
+                content_type:
+                  type: string
+            filename:
+              type: string
+              description: 'Output PPTX filename.'
+              default: 'claude_skills_presentation.pptx'
+            tenant_id:
+              type: string
+              description: 'Optional tenant override used in tool logic.'
+              default: 'acme'
+            model:
+              type: string
+              description: 'Claude model override for Foundry (default from env).'
+            temperature:
+              type: number
+              minimum: 0
+              maximum: 1
+              description: 'LLM sampling temperature.'
+              default: 0.4
+            max_tokens:
+              type: integer
+              minimum: 512
+              maximum: 8000
+              default: 4096
+            custom_skill_id:
+              type: string
+              description: 'Custom Claude skill ID override.'
+            custom_skill_version:
+              type: string
+              description: 'Custom Claude skill version override.'
+        - anyOf:
+            - required: ['chat_history']
+            - required: ['agent_outputs']
+            - required: ['document_urls']
+            - required: ['document_uploads']
+            - required: ['image_inputs']
+examples:
+  - tenant_id: 'acme'
+    region: 'us-east-1'
+    classification_context: 'CONFIDENTIAL'
+    idempotency_key: 'claude-skills-ppt-001'
+    trace_id: null
+    hub_run_id: null
+    params:
+      chat_history:
+        - role: 'user'
+          content: 'Need an executive modernization deck.'
+      document_urls:
+        - 'https://minio.local/presigned/strategy.pdf'
+      filename: 'acme_claude_skills_ppt.pptx'

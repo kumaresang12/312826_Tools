@@ -1,0 +1,144 @@
+tool: tools.rfp.generatePresentationClaudeSkills
+version: '1.0.0'
+description: 'ToolResult output for Claude skills PPT generation.'
+output_schema:
+  type: object
+  required:
+    - tool_id
+    - tool_version
+    - schema_version
+    - artifact_refs
+    - lineage_record_id
+    - metrics
+  properties:
+    tool_id:
+      type: string
+      enum: ['tools.rfp.generatePresentationClaudeSkills']
+    tool_version:
+      type: string
+    schema_version:
+      type: string
+    artifact_refs:
+      type: array
+      items:
+        type: string
+      description: 'References to generated artifacts (final PPT URL/path).'
+    lineage_record_id:
+      type: string
+    metrics:
+      type: object
+      additionalProperties: true
+      required:
+        - processing_status
+        - final_output_type
+        - source_counts
+        - model_policy
+        - coverage_report
+      properties:
+        processing_status:
+          type: string
+          enum: ['success', 'partial', 'failure']
+        final_output_type:
+          type: string
+          enum: ['pptx']
+        source_counts:
+          type: object
+          properties:
+            chat_turns:
+              type: integer
+            agent_outputs:
+              type: integer
+            documents:
+              type: integer
+            uploads:
+              type: integer
+            images:
+              type: integer
+        model_policy:
+          type: object
+          properties:
+            model:
+              type: string
+            custom_skill_id:
+              type: string
+            custom_skill_version:
+              type: string
+        coverage_report:
+          type: object
+          properties:
+            used_sources:
+              type: array
+              items:
+                type: string
+            missing_sources:
+              type: array
+              items:
+                type: string
+            low_confidence_topics:
+              type: array
+              items:
+                type: string
+        filename:
+          type: string
+        slides_created:
+          type: integer
+        title:
+          type: string
+        output_path:
+          type: string
+        artifact_storage_prefix:
+          type: string
+        bucket:
+          type: string
+        key:
+          type: string
+        template_used:
+          type: boolean
+        resolved_template_path:
+          type: string
+        inference_marking:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+            inferred_statements:
+              type: integer
+        evidence_stats:
+          type: object
+          properties:
+            evidence_items_count:
+              type: integer
+            claims_extracted:
+              type: integer
+        skills_used:
+          type: array
+          items:
+            type: string
+    bucket:
+      type: string
+    key:
+      type: string
+examples:
+  - tool_id: 'tools.rfp.generatePresentationClaudeSkills'
+    tool_version: '1.0.0'
+    schema_version: '1.0.0'
+    artifact_refs:
+      - 'https://minio.local/presigned/pptx'
+    lineage_record_id: 'lineage_001'
+    metrics:
+      processing_status: 'success'
+      final_output_type: 'pptx'
+      source_counts:
+        chat_turns: 5
+        agent_outputs: 1
+        documents: 2
+        uploads: 1
+        images: 0
+      model_policy:
+        model: 'claude-opus-4-6-sbx'
+        custom_skill_id: 'skill_xxx'
+        custom_skill_version: 'latest'
+      coverage_report:
+        used_sources: ['chat_history', 'documents']
+        missing_sources: []
+        low_confidence_topics: []

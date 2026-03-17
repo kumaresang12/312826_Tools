@@ -93,7 +93,12 @@ def _prepare_render_lines(
     return rendered, has_inferred
 
 
-def _add_inferred_footnote(slide, presentation: Presentation) -> None:
+def _add_inferred_footnote(
+    slide,
+    presentation: Presentation,
+    *,
+    footnote_text: str | None = None,
+) -> None:
     footnote_box = slide.shapes.add_textbox(
         Inches(0.6),
         presentation.slide_height - Inches(0.35),
@@ -103,7 +108,7 @@ def _add_inferred_footnote(slide, presentation: Presentation) -> None:
     tf = footnote_box.text_frame
     _set_text_frame_padding(tf, top=1, bottom=1, left=2, right=2)
     _enable_text_autofit(tf)
-    tf.text = _INFERRED_FOOTNOTE
+    tf.text = footnote_text or _INFERRED_FOOTNOTE
     p = tf.paragraphs[0]
     p.alignment = PP_ALIGN.RIGHT
     p.font.size = Pt(8)
@@ -160,7 +165,7 @@ def _reshape_textbox_for_lines(
         return
 
 
-def _dynamic_body_font_size(lines: list[str], *, max_pt: int = 18, min_pt: int = 12) -> Pt:
+def _dynamic_body_font_size(lines: list[str], *, max_pt: int = 18, min_pt: int = 14) -> Pt:
     """Pick a font size based on estimated content density."""
     if not lines:
         return Pt(max_pt)
@@ -501,7 +506,7 @@ def _add_table_slide(
         cell.text = h
         p = cell.text_frame.paragraphs[0]
         p.font.bold = True
-        p.font.size = Pt(13)
+        p.font.size = Pt(14)
         p.alignment = PP_ALIGN.CENTER
         cell.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
         cell.fill.solid()
@@ -518,7 +523,7 @@ def _add_table_slide(
             tf.word_wrap = True
             tf.vertical_anchor = MSO_ANCHOR.MIDDLE
             p = tf.paragraphs[0]
-            p.font.size = Pt(12)
+            p.font.size = Pt(14)
             p.alignment = PP_ALIGN.CENTER
             cell.fill.solid()
             cell.fill.fore_color.rgb = RGBColor(244, 241, 252) if r % 2 == 0 else RGBColor(234, 226, 247)
@@ -717,7 +722,7 @@ def _add_chart_slide(
     _enable_text_autofit(axis_tf)
     _set_text_frame_padding(axis_tf, top=2, bottom=2, left=4, right=4)
     axis_tf.text = f"X-axis: {x_label} ({x_unit}) | Y-axis: {y_label} ({y_unit})"
-    axis_tf.paragraphs[0].font.size = Pt(11)
+    axis_tf.paragraphs[0].font.size = Pt(14)
 
 
 def _add_bullet_slide(
@@ -772,6 +777,7 @@ def build_presentation_bytes(
     max_bullets_per_slide: int,
     max_bullets_per_slide_blueprint: int,
     show_inferred_in_slide_deck: bool = False,
+    inferred_footnote: str | None = None,
 ) -> tuple[bytes, int, str]:
     """Render ppt_payload into a PPTX bytes blob."""
     presentation = _load_presentation(template_path)
@@ -884,6 +890,7 @@ def build_presentation_bytes(
         created_slide = None
         slides_added_this_payload = 1
         footnote_added_for_payload = False
+        footnote_text = inferred_footnote or _INFERRED_FOOTNOTE
 
         if slide_type == "partition":
             _add_partition_slide(presentation, header, sanitize_header=sanitize_header)
@@ -993,7 +1000,11 @@ def build_presentation_bytes(
                     created_slide = presentation.slides[-1]
                     chunk_has_inferred = any(str(x).strip().startswith("* ") for x in chunk)
                     if show_inferred_in_slide_deck and chunk_has_inferred:
-                        _add_inferred_footnote(created_slide, presentation)
+                        _add_inferred_footnote(
+                            created_slide,
+                            presentation,
+                            footnote_text=footnote_text,
+                        )
                         footnote_added_for_payload = True
                 if num_chunks > 1:
                     created_slide = None
@@ -1014,7 +1025,11 @@ def build_presentation_bytes(
             and inferred_present_on_payload
             and not footnote_added_for_payload
         ):
-            _add_inferred_footnote(created_slide, presentation)
+            _add_inferred_footnote(
+                created_slide,
+                presentation,
+                footnote_text=footnote_text,
+            )
 
         if added:
             total_slides += slides_added_this_payload

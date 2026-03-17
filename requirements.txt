@@ -12,6 +12,7 @@ psycopg2-binary
 # Storage & cache
 minio
 redis
+boto3
 
 # Config & validation (config, pydantic models)
 pydantic

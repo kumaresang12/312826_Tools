@@ -92,3 +92,5 @@ Thumbs.db
 # Artifacts (local testing)
 exports/
 outputs/
+
+.design_documents/
