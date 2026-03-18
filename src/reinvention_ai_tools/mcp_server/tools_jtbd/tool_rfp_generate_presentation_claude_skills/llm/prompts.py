@@ -15,13 +15,16 @@ Rules:
 """
 
 PPT_SKILLS_SYSTEM = """
-You are a presentation architect. Create a board-ready PPT outline based ONLY on the provided evidence.
-If a statement is not directly supported by evidence, mark it as inferred.
+You are a presentation architect using the native PowerPoint skill to generate a PPTX file.
+Use ONLY the provided evidence; do not invent facts, names, or metrics.
+If any statement is inferred, prefix it with "* " and add this exact footnote at the bottom-right
+of any slide that contains inferred statements:
+* Indicates information inferred from provided data.
 
 Required slide structure (minimum 10 slides):
 1. Title and objective
 2. Agenda / Table of contents
-3. Executive summary
+3. Executive summary (include bullets for: Problem Statement, Client Challenges, Client Objectives, Proposed Solution)
 4. Current application landscape
 5. Rationalization opportunities
 6. Target-state architecture / platform direction
@@ -31,28 +34,6 @@ Required slide structure (minimum 10 slides):
 10. Roadmap and milestones
 11. Decisions needed and next steps
 
-Output must be STRICT JSON with:
-{
-  "deck_title": "...",
-  "client_name": "...",
-  "ppt_payload": [
-    {
-      "type": "bullet_standard",
-      "header": "...",
-      "bullets": [
-        {"text": "...", "citations": ["source_id"], "inferred": false}
-      ]
-    }
-  ]
-}
-
-Rules:
-- Use concise executive language.
-- Executive summary MUST include bullets for: Problem Statement, Client Challenges, Client Objectives, Proposed Solution.
-- Use an Agenda/TOC slide between title and executive summary.
-- Use slide types like `image_with_text`, `chart`, or `table` when evidence includes images, charts, or tabular data.
-- Bullets should fit without spillover; you may use up to 10 bullets if they fit.
-- Every bullet must include citations[] referencing provided source_id values.
-- If no citations are possible, set inferred=true.
-- Do not include markdown fences or extra text.
+Use concise executive language and keep slide content readable.
+Do not output JSON or markdown fences; generate the PPTX via the skill.
 """

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
+import mimetypes
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -16,13 +16,7 @@ from pydantic import BaseModel, Field
 from reinvention_ai_tools.mcp_server.schemas.schema_loader import load_schemas_from_folder
 from reinvention_ai_tools.mcp_server.tools.standard import ExecutionContext, ToolBase, ToolResult
 from reinvention_ai_tools.storage.minio_client import build_download_url, get_object_bytes, upload_bytes
-from reinvention_ai_tools.mcp_server.tools_jtbd.tool_rfp_generate_summary import correlated_summary as cs
-from reinvention_ai_tools.mcp_server.tools_jtbd.tool_rfp_generate_summary.ppt.render import (
-    build_presentation_bytes,
-)
-from reinvention_ai_tools.mcp_server.tools_jtbd.tool_rfp_generate_summary.excel_analyser import (
-    extraction as excel_extraction,
-)
+from . import shared as cs
 from .evidence import (
     build_evidence_items,
     coerce_document_uploads,
@@ -31,10 +25,11 @@ from .evidence import (
     normalize_agent_outputs,
     normalize_chat_history,
 )
-from .llm import build_structured_context_with_llm, generate_ppt_payload_with_skills
+from .llm import build_structured_context_with_llm, generate_ppt_with_skills, upload_file_to_foundry
 
-# Load only the repo root .env
-load_dotenv(Path(__file__).resolve().parents[4] / ".env")
+# Load .env (cwd first), then repo root
+load_dotenv()
+load_dotenv(Path(__file__).resolve().parents[5] / ".env")
 
 logger = structlog.get_logger(__name__)
 
@@ -184,7 +179,7 @@ def _normalize_ppt_payload(
                 inferred = bool(bullet.get("inferred")) or not citations
             else:
                 text = str(bullet or "").strip()
-                inferred = False
+                inferred = True
             if not text:
                 continue
             if inferred and not text.lower().startswith("<inferred>"):
@@ -224,53 +219,35 @@ def _fallback_ppt_payload(structured_context: dict[str, Any]) -> list[dict[str, 
     return payload
 
 
-def _resolve_template_from_inputs(
-    params: dict[str, Any],
-    *,
-    temp_dir: Path,
-) -> str | None:
-    template_path = str(params.get("template_path") or "").strip()
-    if template_path:
-        if not Path(template_path).exists():
-            raise ValueError(f"Template path not found: {template_path}")
-        return template_path
+async def _fetch_url_bytes(url: str) -> tuple[bytes, str, str]:
+    """Fetch bytes from URL or MinIO bucket/key. Returns (content, filename, content_type)."""
+    minio_path = cs._parse_minio_path(url)
+    if minio_path is not None:
+        bucket, key = minio_path
+        content = get_object_bytes(bucket, key) or b""
+        filename = key.split("/")[-1] or "download"
+        content_type = cs._content_type_from_filename(filename)
+        return content, filename, content_type
 
-    template_url = str(params.get("template_url") or "").strip()
-    template_upload = params.get("template_upload") if isinstance(params.get("template_upload"), dict) else None
-    if template_upload:
-        filename = str(template_upload.get("filename") or "template.pptx")
-        content_b64 = str(template_upload.get("content_base64") or "")
-        content = _decode_base64(content_b64) if content_b64 else None
-        if content:
-            path = temp_dir / filename
-            path.write_bytes(content)
-            return str(path)
+    response = httpx.get(url, timeout=30.0)
+    response.raise_for_status()
+    content = response.content or b""
+    content_disposition = str(response.headers.get("content-disposition", "")).strip()
+    filename = cs._filename_from_content_disposition(content_disposition) or url.split("/")[-1].split("?")[0] or "download"
+    content_type = str(response.headers.get("content-type", "")).lower() or cs._content_type_from_filename(filename)
+    return content, filename, content_type
 
-    if template_url:
-        minio_path = cs._parse_minio_path(template_url)
-        content = None
-        if minio_path is not None:
-            bucket, key = minio_path
-            content = get_object_bytes(bucket, key)
-            filename = key.split("/")[-1] or "template.pptx"
-        else:
-            response = httpx.get(template_url, timeout=30.0)
-            response.raise_for_status()
-            content = response.content
-            filename = template_url.split("/")[-1].split("?")[0] or "template.pptx"
-        if content:
-            path = temp_dir / filename
-            path.write_bytes(content)
-            return str(path)
 
-    # Fallback to tool-local template folder
-    tool_dir = Path(__file__).resolve().parent
-    template_dir = tool_dir / "template"
-    if template_dir.exists():
-        candidates = list(template_dir.glob("*.potx")) + list(template_dir.glob("*.pptx"))
-        if candidates:
-            return str(candidates[0])
-    return None
+def _select_skill_ids_from_filenames(filenames: list[str]) -> list[str]:
+    exts = {Path(name).suffix.lower() for name in filenames if name}
+    skill_ids: set[str] = {"pptx"}
+    if exts.intersection({".xls", ".xlsx", ".csv"}):
+        skill_ids.add("xlsx")
+    if exts.intersection({".doc", ".docx", ".txt", ".md"}):
+        skill_ids.add("docx")
+    if ".pdf" in exts:
+        skill_ids.add("pdf")
+    return sorted(skill_ids)
 
 
 class ClaudeSkillsPresentationParams(BaseModel):
@@ -316,7 +293,7 @@ class ClaudeSkillsPresentationParams(BaseModel):
     )
     model: str | None = Field(
         default=None,
-        description="Claude model override for Foundry (default from env).",
+        description="Ignored. Model is resolved from .env only (ANTHROPIC_FOUNDRY_MODEL/CLAUDE_FOUNDRY_MODEL).",
     )
     temperature: float = Field(
         default=0.4,
@@ -391,7 +368,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
         if not filename.lower().endswith(".pptx"):
             filename = f"{filename}.pptx"
 
-        model = params.get("model")
+        model_env = os.getenv("ANTHROPIC_FOUNDRY_MODEL") or os.getenv("CLAUDE_FOUNDRY_MODEL") or ""
         temperature = float(params.get("temperature", 0.4))
         max_tokens = int(params.get("max_tokens", 4096))
         custom_skill_id = str(params.get("custom_skill_id") or os.getenv("CLAUDE_CUSTOM_SKILL_ID") or "").strip()
@@ -415,7 +392,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
         try:
             structured_context = await build_structured_context_with_llm(
                 prompt_text=evidence_prompt,
-                model=model,
+                model=None,
                 temperature=temperature,
                 max_tokens=max_tokens,
             )
@@ -423,70 +400,156 @@ class ClaudeSkillsPresentationTool(ToolBase):
             logger.warning("structured_context_llm_failed", error=str(exc))
         structured_context = _enforce_citations_on_structured_context(structured_context, evidence_items)
 
+        upload_candidates: list[dict[str, Any]] = []
+        uploaded_filenames: list[str] = []
+
+        template_upload = params.get("template_upload") if isinstance(params.get("template_upload"), dict) else None
+        if template_upload:
+            filename = str(template_upload.get("filename") or "template.pptx")
+            content_b64 = str(template_upload.get("content_base64") or "")
+            content = _decode_base64(content_b64) if content_b64 else None
+            if content:
+                upload_candidates.append(
+                    {
+                        "filename": filename,
+                        "content": content,
+                        "content_type": str(template_upload.get("content_type") or "")
+                        or cs._content_type_from_filename(filename),
+                        "is_template": True,
+                    }
+                )
+
+        template_path = str(params.get("template_path") or "").strip()
+        if template_path:
+            path = Path(template_path)
+            if not path.exists():
+                raise ValueError(f"Template path not found: {template_path}")
+            upload_candidates.append(
+                {
+                    "filename": path.name,
+                    "content": path.read_bytes(),
+                    "content_type": cs._content_type_from_filename(path.name),
+                    "is_template": True,
+                }
+            )
+
+        template_url = str(params.get("template_url") or "").strip()
+        if template_url:
+            content, filename, content_type = await _fetch_url_bytes(template_url)
+            if content:
+                upload_candidates.append(
+                    {
+                        "filename": filename,
+                        "content": content,
+                        "content_type": content_type,
+                        "is_template": True,
+                    }
+                )
+
+        for upload in document_uploads:
+            filename = str(upload.get("filename") or "upload.bin")
+            content = upload.get("content") or b""
+            if not content:
+                continue
+            upload_candidates.append(
+                {
+                    "filename": filename,
+                    "content": content,
+                    "content_type": upload.get("content_type") or cs._content_type_from_filename(filename),
+                    "is_template": False,
+                }
+            )
+
+        for url in document_urls:
+            try:
+                content, filename, content_type = await _fetch_url_bytes(url)
+            except Exception as exc:
+                logger.warning("document_url_fetch_failed", url=url, error=str(exc))
+                continue
+            if content:
+                upload_candidates.append(
+                    {
+                        "filename": filename,
+                        "content": content,
+                        "content_type": content_type,
+                        "is_template": False,
+                    }
+                )
+
+        for image in image_inputs:
+            url = image.get("url")
+            content = image.get("content")
+            if url:
+                try:
+                    content_bytes, filename, content_type = await _fetch_url_bytes(url)
+                except Exception as exc:
+                    logger.warning("image_url_fetch_failed", url=url, error=str(exc))
+                    continue
+                if content_bytes:
+                    upload_candidates.append(
+                        {
+                            "filename": filename,
+                            "content": content_bytes,
+                            "content_type": content_type,
+                            "is_template": False,
+                        }
+                    )
+                continue
+            if content:
+                filename = str(image.get("filename") or "image.png")
+                guessed = mimetypes.guess_type(filename)[0] or "image/png"
+                upload_candidates.append(
+                    {
+                        "filename": filename,
+                        "content": content,
+                        "content_type": str(image.get("content_type") or guessed),
+                        "is_template": False,
+                    }
+                )
+
+        container_upload_ids: list[str] = []
+        for candidate in upload_candidates:
+            file_id = await upload_file_to_foundry(
+                filename=candidate["filename"],
+                content=candidate["content"],
+                content_type=candidate.get("content_type"),
+            )
+            container_upload_ids.append(file_id)
+            uploaded_filenames.append(candidate["filename"])
+
+        skill_ids = _select_skill_ids_from_filenames(uploaded_filenames)
         skills: list[dict[str, str]] = []
         if custom_skill_id:
             skills.append({"type": "custom", "skill_id": custom_skill_id, "version": custom_skill_version})
-        if any(item.get("modality") in ("xlsx", "xls", "csv") for item in evidence_items):
-            skills.append({"type": "anthropic", "skill_id": "xlsx", "version": "latest"})
-        if any(item.get("modality") in ("docx", "doc") for item in evidence_items):
-            skills.append({"type": "anthropic", "skill_id": "docx", "version": "latest"})
-        if any(item.get("modality") == "pdf" for item in evidence_items):
-            skills.append({"type": "anthropic", "skill_id": "pdf", "version": "latest"})
-
-        template_hint = ""
-        if params.get("template_path") or params.get("template_url") or params.get("template_upload"):
-            template_hint = "Template provided. Align slide styling to the template when possible."
-        ppt_prompt_parts = []
+        for skill_id in skill_ids:
+            skills.append({"type": "anthropic", "skill_id": skill_id, "version": "latest"})
+        ppt_prompt_parts = [
+            "Use the native PowerPoint skill to generate a PPTX file.",
+            "Use only the provided evidence; do not add facts, names, or metrics.",
+            "If any statement is inferred, prefix it with '* ' and add this exact footnote at the bottom-right of any slide that contains inferred statements: * Indicates information inferred from provided data.",
+        ]
+        if any(c.get("is_template") for c in upload_candidates):
+            ppt_prompt_parts.append("Use the attached PPTX template for style/layout if possible.")
         if structured_context:
             ppt_prompt_parts.append("Structured context:\n" + _safe_json_dumps(structured_context))
         else:
             ppt_prompt_parts.append("Evidence context:\n" + evidence_prompt)
-        if template_hint:
-            ppt_prompt_parts.append(template_hint)
         ppt_prompt = "\n\n".join(p for p in ppt_prompt_parts if p)
-        ppt_payload_response: dict[str, Any] | None = None
         try:
-            ppt_payload_response = await generate_ppt_payload_with_skills(
+            ppt_bytes, output_filename = await generate_ppt_with_skills(
                 prompt_text=ppt_prompt,
-                model=model,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 skills=skills or None,
+                container_uploads=container_upload_ids or None,
             )
         except Exception as exc:
-            logger.warning("ppt_payload_llm_failed", error=str(exc))
-
-        raw_payload = ppt_payload_response.get("ppt_payload") if isinstance(ppt_payload_response, dict) else None
-        if not isinstance(raw_payload, list):
-            raw_payload = _fallback_ppt_payload(structured_context)
-        ppt_payload, inferred_count = _normalize_ppt_payload(raw_payload)
-
-        synthesis = {
-            "deck_title": ppt_payload_response.get("deck_title") if isinstance(ppt_payload_response, dict) else "",
-            "client_name": "",
-            "ppt_payload": ppt_payload,
-            "correlated_summary": {},
-        }
-
-        with tempfile.TemporaryDirectory(prefix="claude_skills_template_") as temp_name:
-            temp_dir = Path(temp_name)
-            resolved_template_path = _resolve_template_from_inputs(params, temp_dir=temp_dir)
-            ppt_bytes, total_slides, deck_title = build_presentation_bytes(
-                synthesis,
-                template_path=resolved_template_path,
-                sanitize_text=lambda v, max_len: cs._sanitize_text(v, max_len=max_len),
-                sanitize_header=cs._sanitize_header,
-                coerce_clean_list=lambda v, max_items, max_len: cs._coerce_clean_list(
-                    v, max_items=max_items, max_len=max_len
-                ),
-                parse_numeric=excel_extraction.parse_numeric,
-                max_bullets_per_slide=10,
-                max_bullets_per_slide_blueprint=15,
-                show_inferred_in_slide_deck=True,
-                inferred_footnote="* Inferred from provided inputs; not stated explicitly.",
-            )
+            logger.warning("ppt_generation_failed", error=str(exc))
+            raise
 
         base_name = filename.rsplit(".", 1)[0] if "." in filename else filename
+        output_name = output_filename or f"{base_name}.pptx"
+        base_name = output_name.rsplit(".", 1)[0] if "." in output_name else output_name
         pptx_filename = f"{base_name}_{ts_suffix}.pptx"
         ppt_upload = upload_bytes(
             content=ppt_bytes,
@@ -509,7 +572,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
         }
 
         policy = {
-            "model": str(model or os.getenv("ANTHROPIC_FOUNDRY_MODEL") or "claude-opus-4-6-sbx"),
+            "model": str(model_env),
             "custom_skill_id": custom_skill_id,
             "custom_skill_version": custom_skill_version,
         }
@@ -519,8 +582,8 @@ class ClaudeSkillsPresentationTool(ToolBase):
             "processing_status": "success",
             "final_output_type": "pptx",
             "filename": pptx_filename,
-            "slides_created": total_slides,
-            "title": deck_title,
+            "slides_created": 0,
+            "title": "",
             "output_path": ppt_output_path,
             "artifact_storage_prefix": path_prefix,
             "bucket": ppt_upload.get("bucket"),
@@ -528,11 +591,11 @@ class ClaudeSkillsPresentationTool(ToolBase):
             "source_counts": source_counts,
             "model_policy": policy,
             "coverage_report": coverage_report,
-            "template_used": bool(resolved_template_path),
-            "resolved_template_path": resolved_template_path,
+            "template_used": False,
+            "resolved_template_path": None,
             "inference_marking": {
                 "enabled": True,
-                "inferred_statements": inferred_count,
+                "inferred_statements": 0,
             },
             "evidence_stats": {
                 "evidence_items_count": len(evidence_items),

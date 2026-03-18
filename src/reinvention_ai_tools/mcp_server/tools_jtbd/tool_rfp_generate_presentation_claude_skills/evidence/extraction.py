@@ -11,12 +11,8 @@ import structlog
 from pptx import Presentation
 
 from reinvention_ai_tools.storage.minio_client import build_download_url, upload_bytes
-from reinvention_ai_tools.mcp_server.tools_jtbd.tool_rfp_generate_summary import (
-    correlated_summary as cs,
-)
-from reinvention_ai_tools.mcp_server.tools_jtbd.tool_rfp_generate_summary.excel_analyser import (
-    extraction as excel_extraction,
-)
+from .. import shared as cs
+from ..excel_analyser import extraction as excel_extraction
 
 logger = structlog.get_logger(__name__)
 _xlrd_module: Any | None = None

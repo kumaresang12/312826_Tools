@@ -121,7 +121,7 @@ input_schema:
               default: 'acme'
             model:
               type: string
-              description: 'Claude model override for Foundry (default from env).'
+              description: 'Ignored. Model is resolved from .env only (ANTHROPIC_FOUNDRY_MODEL/CLAUDE_FOUNDRY_MODEL).'
             temperature:
               type: number
               minimum: 0

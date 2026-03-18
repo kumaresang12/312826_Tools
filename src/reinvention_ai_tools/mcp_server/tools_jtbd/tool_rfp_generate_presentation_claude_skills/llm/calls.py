@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import os
 import re
 from typing import Any
 
 import structlog
+from pathlib import Path
+import httpx
 
 from .prompts import EVIDENCE_STRUCTURING_SYSTEM, PPT_SKILLS_SYSTEM
 
@@ -14,6 +17,9 @@ logger = structlog.get_logger(__name__)
 
 ANTHROPIC_VERSION = "2023-06-01"
 SKILLS_BETA = "skills-2025-10-02"
+CODE_EXEC_BETA = "code-execution-2025-08-25"
+FILES_BETA = "files-api-2025-04-14"
+TOOLS = [{"type": "code_execution_20250825", "name": "code_execution"}]
 
 try:
     import boto3
@@ -37,6 +43,16 @@ def _resolve_foundry_resource() -> str | None:
     if match:
         return match.group(1)
     return None
+
+
+def _resolve_foundry_base_url() -> str:
+    base = os.getenv("ANTHROPIC_FOUNDRY_BASE_URL") or os.getenv("ANTHROPIC_FOUNDRY_API_BASE")
+    if base:
+        return base.rstrip("/")
+    resource = _resolve_foundry_resource()
+    if not resource:
+        raise RuntimeError("Foundry base URL or resource missing (ANTHROPIC_FOUNDRY_BASE_URL/RESOURCE).")
+    return f"https://{resource}.services.ai.azure.com/anthropic"
 
 
 def _get_secret_from_aws(secret_name: str, region_name: str) -> str | None:
@@ -98,13 +114,13 @@ def _resolve_foundry_api_key() -> str | None:
     return str(secret).strip() if secret else None
 
 
-def _resolve_foundry_model(default_model: str | None = None) -> str:
-    return (
-        os.getenv("ANTHROPIC_FOUNDRY_MODEL")
-        or os.getenv("CLAUDE_FOUNDRY_MODEL")
-        or default_model
-        or "claude-opus-4-6-sbx"
-    )
+def _resolve_foundry_model() -> str:
+    model = os.getenv("ANTHROPIC_FOUNDRY_MODEL") or os.getenv("CLAUDE_FOUNDRY_MODEL")
+    if not model:
+        raise RuntimeError(
+            "Foundry model missing (set ANTHROPIC_FOUNDRY_MODEL or CLAUDE_FOUNDRY_MODEL in .env)."
+        )
+    return model
 
 
 def _extract_text_from_response(response: Any) -> str:
@@ -135,15 +151,86 @@ def _strip_json_fences(text: str) -> str:
     return cleaned
 
 
+async def upload_file_to_foundry(
+    *,
+    filename: str,
+    content: bytes,
+    content_type: str | None = None,
+    timeout_seconds: float = 120.0,
+) -> str:
+    api_key = _resolve_foundry_api_key()
+    if not api_key:
+        raise RuntimeError("Foundry API key missing (ANTHROPIC_FOUNDRY_API_KEY).")
+    base_url = _resolve_foundry_base_url()
+    url = f"{base_url.rstrip('/')}/v1/files"
+    headers = {
+        "x-api-key": api_key,
+        "api-key": api_key,
+        "anthropic-version": ANTHROPIC_VERSION,
+        "anthropic-beta": FILES_BETA,
+    }
+    mime = content_type or "application/octet-stream"
+    files = {"file": (filename, content, mime)}
+    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+        response = await client.post(url, headers=headers, files=files)
+        response.raise_for_status()
+        payload = response.json()
+    file_id = payload.get("id") or payload.get("file_id")
+    if not file_id:
+        raise RuntimeError("Files API response missing file id.")
+    return str(file_id)
+
+
+def _extract_file_ids(payload: Any) -> list[str]:
+    found: set[str] = set()
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            file_id = node.get("file_id")
+            if isinstance(file_id, str) and file_id:
+                found.add(file_id)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(payload)
+    return sorted(found)
+
+
+def _extract_text_blocks(content: Any) -> list[dict[str, str]]:
+    text_blocks: list[dict[str, str]] = []
+    if not isinstance(content, list):
+        return text_blocks
+    for block in content:
+        if isinstance(block, dict):
+            if block.get("type") == "text" and isinstance(block.get("text"), str):
+                text_blocks.append({"type": "text", "text": block["text"]})
+            continue
+        block_type = getattr(block, "type", None)
+        block_text = getattr(block, "text", None)
+        if block_type == "text" and isinstance(block_text, str):
+            text_blocks.append({"type": "text", "text": block_text})
+    return text_blocks
+
+
 async def _foundry_client():
     api_key = _resolve_foundry_api_key()
-    resource = _resolve_foundry_resource()
-    if not api_key or not resource:
-        raise RuntimeError("Foundry API key or resource missing (ANTHROPIC_FOUNDRY_API_KEY/RESOURCE).")
+    base_url = os.getenv("ANTHROPIC_FOUNDRY_BASE_URL") or os.getenv("ANTHROPIC_FOUNDRY_API_BASE")
+    if not api_key:
+        raise RuntimeError("Foundry API key missing (ANTHROPIC_FOUNDRY_API_KEY).")
+    if not base_url and not _resolve_foundry_resource():
+        raise RuntimeError("Foundry base URL or resource missing (ANTHROPIC_FOUNDRY_BASE_URL/RESOURCE).")
     try:
         from anthropic import AsyncAnthropicFoundry
     except Exception as exc:
         raise RuntimeError(f"anthropic SDK unavailable: {exc}") from exc
+    if base_url:
+        # Prevent SDK conflict if resource is also set in env.
+        os.environ.pop("ANTHROPIC_FOUNDRY_RESOURCE", None)
+        return AsyncAnthropicFoundry(api_key=api_key, base_url=base_url)
+    resource = _resolve_foundry_resource()
     return AsyncAnthropicFoundry(api_key=api_key, resource=resource)
 
 
@@ -155,7 +242,7 @@ async def build_structured_context_with_llm(
     max_tokens: int,
 ) -> dict[str, Any] | None:
     client = await _foundry_client()
-    resolved_model = _resolve_foundry_model(model)
+    resolved_model = _resolve_foundry_model()
     response = await client.messages.create(
         model=resolved_model,
         max_tokens=max_tokens,
@@ -173,33 +260,102 @@ async def build_structured_context_with_llm(
         return None
 
 
-async def generate_ppt_payload_with_skills(
+async def generate_ppt_with_skills(
     *,
     prompt_text: str,
-    model: str | None,
     temperature: float,
     max_tokens: int,
     skills: list[dict[str, str]] | None = None,
-) -> dict[str, Any] | None:
+    container_uploads: list[str] | None = None,
+) -> tuple[bytes, str]:
     client = await _foundry_client()
-    resolved_model = _resolve_foundry_model(model)
-    payload: dict[str, Any] = {
-        "model": resolved_model,
-        "max_tokens": max_tokens,
-        "temperature": temperature,
-        "system": PPT_SKILLS_SYSTEM,
-        "messages": [{"role": "user", "content": prompt_text}],
-    }
-    if skills:
-        payload["betas"] = [SKILLS_BETA]
-        payload["container"] = {"skills": skills}
+    resolved_model = _resolve_foundry_model()
+    if not skills:
+        skills = [{"type": "anthropic", "skill_id": "pptx", "version": "latest"}]
 
-    response = await client.messages.create(**payload)
-    raw_text = _extract_text_from_response(response)
-    if not raw_text:
-        return None
+    content_blocks: list[dict[str, Any]] = [{"type": "text", "text": prompt_text}]
+    for file_id in container_uploads or []:
+        content_blocks.append({"type": "container_upload", "file_id": file_id})
+    messages: list[dict[str, Any]] = [{"role": "user", "content": content_blocks}]
+    container_payload: dict[str, Any] = {"skills": skills}
+
+    messages_client = getattr(getattr(client, "beta", None), "messages", None) or client.messages
+    response = await messages_client.create(
+        model=resolved_model,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        betas=[CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA],
+        container=container_payload,
+        system=PPT_SKILLS_SYSTEM,
+        messages=messages,
+        tools=TOOLS,
+    )
+
+    continuation_count = 0
+    while getattr(response, "stop_reason", None) in {"pause_turn", "max_tokens"}:
+        if continuation_count >= 8:
+            break
+        continuation_count += 1
+        stop_reason = getattr(response, "stop_reason", None)
+        if stop_reason == "pause_turn":
+            messages.append({"role": "assistant", "content": response.content})
+        if stop_reason == "max_tokens":
+            assistant_text_blocks = _extract_text_blocks(response.content)
+            if assistant_text_blocks:
+                messages.append({"role": "assistant", "content": assistant_text_blocks})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "Please continue and finish generating the PowerPoint output file.",
+                }
+            )
+        response = await messages_client.create(
+            model=resolved_model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            betas=[CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA],
+            container={"id": response.container.id, "skills": skills},
+            system=PPT_SKILLS_SYSTEM,
+            messages=messages,
+            tools=TOOLS,
+        )
+
+    payload = (
+        response.model_dump(mode="json")
+        if hasattr(response, "model_dump")
+        else json.loads(str(response))
+    )
+    file_ids = _extract_file_ids(payload)
+    if not file_ids:
+        try:
+            debug_dir = Path(os.getenv("CLAUDE_SKILLS_DEBUG_DIR") or os.getcwd())
+            debug_dir.mkdir(parents=True, exist_ok=True)
+            debug_path = debug_dir / "claude_skills_last_response.json"
+            debug_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            logger.warning("skills_response_no_file_ids", debug_path=str(debug_path))
+        except Exception:
+            pass
+        raise RuntimeError("No generated file IDs found in Claude skills response.")
+
+    chosen_file_id = file_ids[0]
+    filename = "claude_skills_presentation.pptx"
+    files_client = getattr(getattr(client, "beta", None), "files", None) or getattr(client, "files", None)
+    if not files_client:
+        raise RuntimeError("Files API is unavailable on the Foundry client.")
     try:
-        return json.loads(_strip_json_fences(raw_text))
+        metadata = await files_client.retrieve_metadata(file_id=chosen_file_id, betas=[FILES_BETA])
+        if getattr(metadata, "filename", None):
+            filename = metadata.filename
     except Exception as exc:
-        logger.warning("ppt_payload_parse_failed", error=str(exc))
-        return None
+        logger.warning("skills_file_metadata_failed", file_id=chosen_file_id, error=str(exc))
+
+    content = await files_client.download(file_id=chosen_file_id, betas=[FILES_BETA])
+    if hasattr(content, "read"):
+        data = content.read()
+        if inspect.isawaitable(data):
+            data = await data
+    else:
+        data = bytes(content)
+    if not data:
+        raise RuntimeError("Downloaded PPTX file is empty.")
+    return data, filename
