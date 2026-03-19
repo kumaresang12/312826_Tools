@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
+
+from event_library import send_event, EventContext
 
 from fastmcp import FastMCP
 from starlette.middleware import Middleware
@@ -147,9 +150,82 @@ def _register_registry_tools() -> None:
             if cached is not None:
                 _logger.info(f"MCP idempotency hit for tool '{_tool_name}'")
                 return cached.get("result")
-            
-            result = await _original_fn(*args, **kwargs)
-            
+
+            # Extract ExecutionContext fields if the tool receives a ctx argument
+            _ctx = kwargs.get("ctx") or (args[0] if args else None)
+            _tenant_id = getattr(_ctx, "tenant_id", None)
+            _region = getattr(_ctx, "region", None)
+            _trace_id = getattr(_ctx, "trace_id", None)
+            _run_id = getattr(_ctx, "hub_run_id", None)
+            # If a JWT is present in auth_claims, pass it so kafka_event_service can
+            # decode and enrich any missing fields (e.g. user_id from sub claim).
+            _auth = getattr(_ctx, "auth_claims", None) or {}
+            _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
+
+            _start = time.monotonic()
+            try:
+                await send_event(
+                    event_type="tools.tool.invoked",
+                    context=EventContext(
+                        tool_id=_tool_name,
+                        tenant_id=_tenant_id,
+                        region=_region,
+                        trace_id=_trace_id,
+                        run_id=_run_id,
+                        actor_type="system",
+                        jwt_token=_jwt,
+                    ),
+                    payload={"tool_id": _tool_name},
+                )
+            except Exception:
+                pass
+
+            try:
+                result = await _original_fn(*args, **kwargs)
+            except Exception as _exc:
+                try:
+                    await send_event(
+                        event_type="tools.tool.failed",
+                        context=EventContext(
+                            tool_id=_tool_name,
+                            tenant_id=_tenant_id,
+                            region=_region,
+                            trace_id=_trace_id,
+                            run_id=_run_id,
+                            status="failure",
+                            latency_ms=int((time.monotonic() - _start) * 1000),
+                            actor_type="system",
+                            jwt_token=_jwt,
+                        ),
+                        payload={"tool_id": _tool_name, "error_message": str(_exc)},
+                        error_code=type(_exc).__name__,
+                    )
+                except Exception:
+                    pass
+                raise
+
+            try:
+                await send_event(
+                    event_type="tools.tool.completed",
+                    context=EventContext(
+                        tool_id=_tool_name,
+                        tenant_id=_tenant_id,
+                        region=_region,
+                        trace_id=_trace_id,
+                        run_id=_run_id,
+                        status="success",
+                        latency_ms=int((time.monotonic() - _start) * 1000),
+                        actor_type="system",
+                        jwt_token=_jwt,
+                    ),
+                    payload={
+                        "tool_id": _tool_name,
+                        "latency_ms": int((time.monotonic() - _start) * 1000),
+                    },
+                )
+            except Exception:
+                pass
+
             result_to_cache = result
             if hasattr(result, "model_dump"):
                 result_to_cache = result.model_dump()
@@ -215,9 +291,76 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
             if isinstance(cached_result, dict):
                 return ToolResult(**cached_result)
             return cached_result
-        
-        result = await tool_instance.execute(ctx)
-        
+
+        _start = time.monotonic()
+        # If a JWT is present in auth_claims, pass it so kafka_event_service can
+        # decode and enrich any missing fields (e.g. user_id from sub claim).
+        _auth = ctx.auth_claims or {}
+        _jwt  = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
+
+        try:
+            await send_event(
+                event_type="tools.tool.invoked",
+                context=EventContext(
+                    tenant_id=ctx.tenant_id,
+                    region=ctx.region,
+                    trace_id=ctx.trace_id,
+                    run_id=ctx.hub_run_id,
+                    tool_id=tool_name,
+                    actor_type="system",
+                    jwt_token=_jwt,
+                ),
+                payload={"tool_id": tool_name},
+            )
+        except Exception:
+            pass
+
+        try:
+            result = await tool_instance.execute(ctx)
+        except Exception as _exc:
+            try:
+                await send_event(
+                    event_type="tools.tool.failed",
+                    context=EventContext(
+                        tenant_id=ctx.tenant_id,
+                        region=ctx.region,
+                        trace_id=ctx.trace_id,
+                        run_id=ctx.hub_run_id,
+                        tool_id=tool_name,
+                        status="failure",
+                        latency_ms=int((time.monotonic() - _start) * 1000),
+                        actor_type="system",
+                        jwt_token=_jwt,
+                    ),
+                    payload={"tool_id": tool_name, "error_message": str(_exc)},
+                    error_code=type(_exc).__name__,
+                )
+            except Exception:
+                pass
+            raise
+
+        try:
+            await send_event(
+                event_type="tools.tool.completed",
+                context=EventContext(
+                    tenant_id=ctx.tenant_id,
+                    region=ctx.region,
+                    trace_id=ctx.trace_id,
+                    run_id=ctx.hub_run_id,
+                    tool_id=tool_name,
+                    status="success",
+                    latency_ms=int((time.monotonic() - _start) * 1000),
+                    actor_type="system",
+                    jwt_token=_jwt,
+                ),
+                payload={
+                    "tool_id": tool_name,
+                    "latency_ms": int((time.monotonic() - _start) * 1000),
+                },
+            )
+        except Exception:
+            pass
+
         result_to_cache = result
         if hasattr(result, "model_dump"):
             result_to_cache = result.model_dump()
@@ -259,6 +402,9 @@ def run_server(
     _mcp_logger = logging.getLogger(_MCP_STREAMABLE_HTTP_LOGGER)
     if not any(isinstance(f, _SuppressClosedResourceErrorFilter) for f in _mcp_logger.filters):
         _mcp_logger.addFilter(_SuppressClosedResourceErrorFilter())
+
+    # Enable DEBUG logging for the connectors package so Kafka/JWT trace logs are visible
+    logging.getLogger("event_library").setLevel(logging.DEBUG)
 
     # Tool registration / binding must happen before the server starts accepting connections
     _ensure_tools_registered_and_bound()

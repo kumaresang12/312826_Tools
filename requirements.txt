@@ -23,6 +23,8 @@ httpx
 jsonschema
 pyyaml
 
+# Kafka event library (installed separately in Dockerfile from local ct repo path)
+
 # Logging
 structlog
 
