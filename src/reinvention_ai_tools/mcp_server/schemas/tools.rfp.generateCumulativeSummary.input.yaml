@@ -1,0 +1,104 @@
+tool: tools.rfp.generateCumulativeSummary
+version: '1.0.0'
+description: 'Generate a cumulative summary from the last summary, chat history, and supporting documents.'
+input_schema:
+  type: object
+  additionalProperties: false
+  required: ['tenant_id', 'region', 'classification_context', 'idempotency_key', 'params']
+  properties:
+    tenant_id:
+      type: string
+      description: 'Tenant identifier for artifact storage prefix.'
+      default: 'acme'
+    region:
+      type: string
+      description: 'Execution region.'
+    classification_context:
+      type: string
+      description: 'Data classification context (e.g. CONFIDENTIAL, RESTRICTED).'
+    idempotency_key:
+      type: string
+      description: 'Idempotency key for safe retries.'
+    trace_id:
+      type: ['string', 'null']
+      description: 'Optional trace ID for observability.'
+      default: null
+    hub_run_id:
+      type: ['string', 'null']
+      description: 'Optional hub run ID.'
+      default: null
+    params:
+      description: 'Requires last_summary and chat_history. Supporting document URLs optional.'
+      allOf:
+        - type: object
+          additionalProperties: false
+          required: ['last_summary', 'chat_history']
+          properties:
+            last_summary:
+              type: string
+              description: 'Most recent summary to be cumulatively updated.'
+              minLength: 1
+            chat_history:
+              type: array
+              description: 'Chat context as [{role, content}] items.'
+              items:
+                type: object
+                additionalProperties: true
+                properties:
+                  role:
+                    type: string
+                  content:
+                    type: string
+            document_urls:
+              type: array
+              description: 'Supporting document URLs or MinIO bucket/key paths.'
+              items:
+                type: string
+                minLength: 1
+            formatting_instructions:
+              type: string
+              description: 'Optional formatting guidance for the summary.'
+            output_format:
+              type: string
+              enum: ['txt']
+              description: 'Output file format (plain text).'
+              default: 'txt'
+            filename:
+              type: string
+              description: 'Output filename.'
+            summary_model:
+              type: string
+              description: 'Optional summary model override.'
+            fallback_model:
+              type: string
+              description: 'Optional fallback model if primary fails.'
+            temperature:
+              type: number
+              minimum: 0
+              maximum: 1
+              description: 'LLM sampling temperature.'
+              default: 0.2
+            max_tokens:
+              type: integer
+              minimum: 512
+              maximum: 128000
+              description: 'Max LLM output tokens. Aligns with CUMULATIVE_SUMMARY_MAX_OUTPUT_TOKENS_PER_CALL (default 20000) and modern model limits (e.g. GPT-4o, Claude 3.5 support 128k).'
+              default: 2500
+examples:
+  - tenant_id: 'acme'
+    region: 'us-east-1'
+    classification_context: 'CONFIDENTIAL'
+    idempotency_key: 'rfp-cumulative-summary-001'
+    trace_id: null
+    hub_run_id: null
+    params:
+      last_summary: 'Initial summary of the discovery discussion.'
+      chat_history:
+        - role: 'user'
+          content: 'We need to add migration risk details.'
+        - role: 'assistant'
+          content: 'Please share any constraints or timelines.'
+      document_urls:
+        - 'https://minio.local/presigned/summary_sources.pdf'
+      output_format: 'txt'
+      filename: 'cumulative_summary.txt'

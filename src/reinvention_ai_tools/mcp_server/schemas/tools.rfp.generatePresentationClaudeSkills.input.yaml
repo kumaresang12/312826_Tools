@@ -131,7 +131,8 @@ input_schema:
             max_tokens:
               type: integer
               minimum: 512
-              maximum: 8000
+              maximum: 128000
+              description: 'Max LLM output tokens. Modern models support up to 128k output.'
               default: 4096
             custom_skill_id:
               type: string
