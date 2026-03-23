@@ -14,7 +14,6 @@ httpx
 structlog
 jsonschema
 pyyaml
-boto3
 python-pptx
 python-docx
 pdfplumber

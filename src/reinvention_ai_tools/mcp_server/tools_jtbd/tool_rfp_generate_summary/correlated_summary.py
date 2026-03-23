@@ -74,6 +74,13 @@ _litellm_file_handler: logging.FileHandler | None = None
 
 # Required keys in metrics per tools.rfp.generateSummary output schema (for debug logging)
 _METRICS_REQUIRED_KEYS = ("processing_status", "final_output_type", "source_counts", "model_policy", "coverage_report")
+try:
+    _MAX_OUTPUT_TOKENS_PER_CALL = int(
+        str(os.getenv("CORRELATED_SUMMARY_MAX_OUTPUT_TOKENS_PER_CALL", "32000")).strip() or "32000"
+    )
+except (TypeError, ValueError):
+    _MAX_OUTPUT_TOKENS_PER_CALL = 32000
+_MAX_OUTPUT_TOKENS_PER_CALL = max(512, _MAX_OUTPUT_TOKENS_PER_CALL)
 
 
 def _log_blueprint_llm_failure(
@@ -191,33 +198,27 @@ def _coerce_document_urls(document_urls: Any) -> list[str]:
 
 
 def _resolve_model_policy(params: dict[str, Any]) -> dict[str, str]:
+    base_model = str(os.getenv("LLM_MODEL") or "").strip()
     synthesis_model = (
-        str(
-            params.get("synthesis_model")
-            or os.getenv("CORRELATED_SUMMARY_SYNTHESIS_MODEL")
-            or os.getenv("LLMLITE_MODEL")
-            or os.getenv("LLM_MODEL")
-            or ""
-        )
-        .strip()
+        base_model
+        or str(
+             params.get("synthesis_model")
+             or os.getenv("CORRELATED_SUMMARY_SYNTHESIS_MODEL")
+        ).strip()
     )
-    extract_model = (
-        str(
-            params.get("extract_model")
-            or os.getenv("CORRELATED_SUMMARY_EXTRACT_MODEL")
-            or synthesis_model
-        )
-        .strip()
-    )
-    fallback_model = (
-        str(
-            params.get("fallback_model")
-            or os.getenv("CORRELATED_SUMMARY_FALLBACK_MODEL")
-            or extract_model
-            or synthesis_model
-        )
-        .strip()
-    )
+    extract_model = str(
+        params.get("extract_model")
+        or os.getenv("CORRELATED_SUMMARY_EXTRACT_MODEL")
+        or base_model
+        or synthesis_model
+    ).strip()
+    fallback_model = str(
+        params.get("fallback_model")
+        or os.getenv("CORRELATED_SUMMARY_FALLBACK_MODEL")
+        or extract_model
+        or synthesis_model
+        or base_model
+    ).strip()
     return {
         "extract_model": extract_model,
         "synthesis_model": synthesis_model,
@@ -1095,7 +1096,6 @@ async def _extract_claims_with_llm(
     evidence: dict[str, Any],
     temperature: float,
     api_base: str = "",
-    api_version: str = "",
 ) -> list[dict[str, Any]]:
     return await _extract_claims_with_llm_impl(
         model=model,
@@ -1103,11 +1103,10 @@ async def _extract_claims_with_llm(
         evidence=evidence,
         temperature=temperature,
         api_base=api_base,
-        api_version=api_version,
         litellm_model=llm_helpers.litellm_model,
         litellm_provider_from_model=llm_helpers.litellm_provider_from_model,
         clean_evidence_text=_clean_evidence_text,
-        derisk_vocabulary_for_azure=llm_helpers.derisk_vocabulary_for_azure,
+        sanitize_vocabulary=llm_helpers.sanitize_vocabulary,
         sanitize_for_content_policy=lambda t, max_chars: llm_helpers.sanitize_for_content_policy(t, max_chars=max_chars),
         safe_json_dumps=_safe_json_dumps,
         strip_conversation_prefix=_strip_conversation_prefix,
@@ -1234,7 +1233,6 @@ async def _generate_structured_summary_with_llm(
     temperature: float,
     max_tokens: int = 2000,
     api_base: str = "",
-    api_version: str = "",
 ) -> str:
     if not evidence_items or not model or not api_key:
         return ""
@@ -1246,7 +1244,6 @@ async def _generate_structured_summary_with_llm(
         temperature=temperature,
         max_tokens=max_tokens,
         api_base=api_base,
-        api_version=api_version,
         litellm_model=llm_helpers.litellm_model,
         litellm_provider_from_model=llm_helpers.litellm_provider_from_model,
         sanitize_for_content_policy=lambda t, max_chars: llm_helpers.sanitize_for_content_policy(t, max_chars=max_chars),
@@ -1569,7 +1566,6 @@ async def _generate_proposal_deck_blueprint_llm(
     temperature: float,
     max_tokens: int = 8192,
     api_base: str = "",
-    api_version: str = "",
 ) -> dict[str, Any] | None:
     """Wrapper: implementation moved to `tool_rfp_generate_summary.llm.calls`."""
     if not (input_text.strip() and model and api_key):
@@ -1582,7 +1578,6 @@ async def _generate_proposal_deck_blueprint_llm(
             temperature=temperature,
             max_tokens=max_tokens,
             api_base=api_base,
-            api_version=api_version,
             proposal_deck_blueprint_system=PROPOSAL_DECK_BLUEPRINT_SYSTEM,
             blueprint_merge_system=BLUEPRINT_MERGE_SYSTEM,
             chunk_text_for_llm=lambda text, _max_chars, _overlap: llm_helpers.chunk_text_for_llm(
@@ -1606,7 +1601,6 @@ async def _generate_proposal_deck_blueprint_llm(
             "max_tokens": max_tokens,
             "temperature": temperature,
             "api_base": api_base or "(not set)",
-            "api_version": api_version or "(not set)",
         }
         error_log_path, litellm_debug_path = _log_blueprint_llm_failure(
             "proposal_deck_blueprint",
@@ -1943,7 +1937,7 @@ async def _extract_document_evidence(
         if _is_image_url(url):
             structured["image_url"] = url
             structured["image_urls"] = [url] + list(structured.get("image_urls") or [])
-        # Excel analysis via 3_analyze_excel (uses repo .env / env vars for Azure OpenAI).
+        # Excel analysis via 3_analyze_excel (uses repo .env / env vars for LiteLLM proxy).
         # Reads from content bytes (MinIO URL already fetched to content).
         if modality in ("xlsx", "xls"):
             filename = disposition_filename or url.split("/")[-1].split("?")[0] or ""
@@ -2037,11 +2031,13 @@ class CorrelatedSummaryParams(BaseModel):
     )
     temperature: float = Field(
         default=1,
-        description="LLM sampling temperature. Uses LLM_TEMPERATURE env when omitted. Some models (e.g. Azure GPT-5) only support 1.",
+        description="LLM sampling temperature. Uses LLM_TEMPERATURE env when omitted.",
     )
     max_tokens: int = Field(
         default=2500,
-        description="Max LLM output tokens.",
+        ge=512,
+        le=32000,
+        description="Max LLM output tokens. Runtime clamps to CORRELATED_SUMMARY_MAX_OUTPUT_TOKENS_PER_CALL.",
     )
 
 
@@ -2092,13 +2088,12 @@ class CorrelatedSummaryTool(ToolBase):
 
         policy = _resolve_model_policy(params)
         api_key = llm_helpers.llm_api_key()
-        llm_helpers.ensure_azure_env(api_key)  # set AZURE_* when LLM_API_BASE is set
-        llm_helpers.ensure_groq_api_key(api_key)  # LiteLLM looks for GROQ_API_KEY for groq/ models
         api_base = llm_helpers.llm_api_base()
-        api_version = llm_helpers.llm_api_version()
-        temperature_param = float(params.get("temperature", llm_helpers.llm_temperature_default()))
-        temperature = llm_helpers.llm_temperature_for_request(temperature_param, api_base)
-        max_tokens = int(params.get("max_tokens", 2500))
+        temperature = float(params.get("temperature", llm_helpers.llm_temperature_default()))
+        requested_max_tokens = int(params.get("max_tokens", 2500))
+        max_tokens = max(512, min(_MAX_OUTPUT_TOKENS_PER_CALL, requested_max_tokens))
+        structured_summary_max_tokens = min(max_tokens, 2000)
+        blueprint_max_tokens = min(max_tokens, 8192)
         show_inferred_in_slide_deck = str(os.getenv("PPT_SHOW_INFERRED_IN_SLIDE_DECK", "false")).strip().lower() in {
             "1",
             "true",
@@ -2222,9 +2217,8 @@ class CorrelatedSummaryTool(ToolBase):
                             model=policy["synthesis_model"],
                             api_key=api_key,
                             temperature=temperature,
-                            max_tokens=2000,
+                            max_tokens=structured_summary_max_tokens,
                             api_base=api_base,
-                            api_version=api_version,
                         )
                         or ""
                     ).strip()
@@ -2241,7 +2235,6 @@ class CorrelatedSummaryTool(ToolBase):
                         evidence=evidence,
                         temperature=temperature,
                         api_base=api_base,
-                        api_version=api_version,
                     )
                     if extracted:
                         claims.extend(extracted)
@@ -2377,7 +2370,7 @@ class CorrelatedSummaryTool(ToolBase):
         blueprint: dict[str, Any] | None = None
         synthesis_model = policy["synthesis_model"] or policy.get("fallback_model") or ""
         if not api_key:
-            logger.warning("proposal_deck_skipped_no_api_key", note="Set LLM_API_KEY or LLMLITE_API_KEY for LLM synthesis.")
+            logger.warning("proposal_deck_skipped_no_api_key", note="Set LLM_API_KEY for LLM synthesis.")
         elif not synthesis_model:
             logger.warning("proposal_deck_skipped_no_model", note="Set LLM_MODEL or CORRELATED_SUMMARY_SYNTHESIS_MODEL for LLM synthesis.")
         else:
@@ -2387,9 +2380,8 @@ class CorrelatedSummaryTool(ToolBase):
                     model=synthesis_model,
                     api_key=api_key,
                     temperature=temperature,
-                    max_tokens=8192,
+                    max_tokens=blueprint_max_tokens,
                     api_base=api_base,
-                    api_version=api_version,
                 )
             except Exception as exc:
                 logger.warning("proposal_deck_blueprint_llm_failed", error=str(exc))
@@ -2629,6 +2621,14 @@ class CorrelatedSummaryTool(ToolBase):
                 "clusters_formed": len(clusters),
             },
             "synthesis_from_llm": synthesis_from_llm,
+            "token_limits": {
+                "max_output_tokens_per_call": _MAX_OUTPUT_TOKENS_PER_CALL,
+                "max_tokens_requested": requested_max_tokens,
+                "max_tokens_effective": max_tokens,
+                "max_tokens_clamped": requested_max_tokens != max_tokens,
+                "structured_summary_max_tokens": structured_summary_max_tokens,
+                "blueprint_max_tokens": blueprint_max_tokens,
+            },
         }
         # Ensure metrics are plain JSON-compatible data for MCP/Pydantic validation.
         # This prevents accidental callable/object values from leaking into the payload.

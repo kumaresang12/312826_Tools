@@ -84,8 +84,8 @@ input_schema:
             max_tokens:
               type: integer
               minimum: 512
-              maximum: 128000
-              description: 'Max LLM output tokens. Modern models (GPT-4o, Claude 3.5) support up to 128k output.'
+              maximum: 32000
+              description: 'Max LLM output tokens for summary/blueprint calls. Runtime is additionally clamped by CORRELATED_SUMMARY_MAX_OUTPUT_TOKENS_PER_CALL.'
               default: 2500
         - anyOf:
             - required: ['chat_history']

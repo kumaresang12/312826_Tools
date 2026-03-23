@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Script to analyze Excel files using Azure OpenAI GPT-5.2-chat.
+Script to analyze Excel files using LiteLLM proxy.
 This script:
 1. Reads an Excel file
 2. Converts it to a structured format
-3. Sends it to GPT-5.2-chat for comprehensive analysis
+3. Sends it to the configured LLM via LiteLLM proxy for comprehensive analysis
 4. Returns key insights, trends, anomalies, and executive summary
 
 Usage:
@@ -24,7 +24,10 @@ from dataclasses import dataclass
 
 import structlog
 
-from openai import AzureOpenAI
+try:
+    from openai import OpenAI
+except ImportError:
+    OpenAI = None
 
 try:
     import pandas as pd
@@ -37,25 +40,22 @@ logger = structlog.get_logger(__name__)
 
 
 @dataclass(frozen=True)
-class AzureOpenAIEnvConfig:
+class LLMProxyConfig:
     """
-    Azure OpenAI configuration sourced from the same `.env` variables used by this repo.
+    LLM proxy configuration sourced from environment variables.
 
-    Primary variables (preferred):
+    Required variables:
     - LLM_API_KEY
-    - LLM_API_BASE (Azure endpoint, e.g. https://<resource>.openai.azure.com/)
-    - LLM_API_VERSION
-    - LLM_DEPLOYMENT (deployment name). If unset, falls back to LLM_MODEL.
-    - LLM_TEMPERATURE
+    - LLM_API_BASE (LiteLLM proxy URL)
+    - LLM_MODEL (model name routed by the proxy)
 
-    Backwards-compat / alternate variables (fallback only):
-    - OPENAI_API_KEY, OPENAI_API_VERSION, AZURE_ENDPOINT, OPENAI_MODEL, TEMPERATURE
+    Optional:
+    - LLM_TEMPERATURE
     """
 
     api_key: str
-    api_version: str
-    azure_endpoint: str
-    deployment: str
+    api_base: str
+    model: str
     temperature: float | None = None
 
 
@@ -71,9 +71,9 @@ def _safe_float(value: object) -> float | None:
         return None
 
 
-def get_azure_openai_env_config() -> AzureOpenAIEnvConfig:
+def get_llm_proxy_config() -> LLMProxyConfig:
     """
-    Build Azure OpenAI config from repo `.env` / environment variables.
+    Build LLM proxy config from repo `.env` / environment variables.
 
     We try to load via `reinvention_ai_tools.config.settings` first because that
     pins the env file to `packages/tools/.env` regardless of current working directory.
@@ -104,29 +104,29 @@ def get_azure_openai_env_config() -> AzureOpenAIEnvConfig:
         v = v.strip()
         return v if v else None
 
-    api_key = _get("LLM_API_KEY") or _get("OPENAI_API_KEY")
-    api_version = _get("LLM_API_VERSION") or _get("OPENAI_API_VERSION") or "2024-12-01-preview"
-    azure_endpoint = _get("LLM_API_BASE") or _get("AZURE_ENDPOINT")
-    deployment = _get("LLM_DEPLOYMENT") or _get("LLM_MODEL") or _get("OPENAI_MODEL") or "gpt-5.2-chat"
-    temperature = _safe_float(_get("LLM_TEMPERATURE") or _get("TEMPERATURE"))
+    api_key = _get("LLM_API_KEY")
+    api_base = _get("LLM_API_BASE")
+    model = _get("LLM_MODEL")
+    temperature = _safe_float(_get("LLM_TEMPERATURE"))
 
     missing = []
     if not api_key:
         missing.append("LLM_API_KEY")
-    if not azure_endpoint:
+    if not api_base:
         missing.append("LLM_API_BASE")
+    if not model:
+        missing.append("LLM_MODEL")
     if missing:
         raise ValueError(
-            "Missing required Azure OpenAI environment variables: "
+            "Missing required LLM environment variables: "
             + ", ".join(missing)
             + ". Ensure `packages/tools/.env` is present (or variables are exported) and includes them."
         )
 
-    return AzureOpenAIEnvConfig(
+    return LLMProxyConfig(
         api_key=api_key,
-        api_version=api_version,
-        azure_endpoint=azure_endpoint,
-        deployment=deployment,
+        api_base=api_base,
+        model=model,
         temperature=temperature,
     )
 
@@ -391,24 +391,22 @@ Please format your response clearly with headers and bullet points for easy read
     return prompt
 
 
-def analyze_with_gpt(prompt: str, config: AzureOpenAIEnvConfig, quiet: bool = False) -> str:
+def analyze_with_gpt(prompt: str, config: LLMProxyConfig, quiet: bool = False) -> str:
     """
-    Send data to Azure OpenAI for analysis.
+    Send data to LLM via LiteLLM proxy for analysis.
     Returns analysis text, or empty string on error when quiet=True.
     """
-    if not AzureOpenAI or config is None:
+    if config is None:
         return ""
     if not quiet:
-        print("\n[2/3] Analyzing with Azure OpenAI...")
+        print(f"\n[2/3] Analyzing with LiteLLM Proxy...")
     try:
-        client = AzureOpenAI(
+        client = OpenAI(
             api_key=config.api_key,
-            api_version=config.api_version,
-            azure_endpoint=config.azure_endpoint,
+            base_url=config.api_base,
         )
         create_kwargs = {
-            # For Azure OpenAI, `model` is the deployment name.
-            "model": config.deployment,
+            "model": config.model,
             "messages": [
                 {
                     "role": "system",
@@ -418,10 +416,9 @@ def analyze_with_gpt(prompt: str, config: AzureOpenAIEnvConfig, quiet: bool = Fa
             ],
             "max_completion_tokens": 4096,
         }
-        # Some Azure models (e.g. gpt-5.2-chat) only support temperature=1; omit otherwise.
         temp = getattr(config, "temperature", None)
-        if temp == 1.0:
-            create_kwargs["temperature"] = 1.0
+        if temp is not None:
+            create_kwargs["temperature"] = temp
         response = client.chat.completions.create(**create_kwargs)
         analysis = response.choices[0].message.content or ""
         usage = getattr(response.usage, "total_tokens", None)
@@ -431,7 +428,7 @@ def analyze_with_gpt(prompt: str, config: AzureOpenAIEnvConfig, quiet: bool = Fa
     except Exception as e:
         logger.warning("analyze_with_gpt_failed", error=str(e))
         if not quiet:
-            print(f"❌ Error calling Azure OpenAI: {e}")
+            print(f"❌ Error calling LLM: {e}")
             sys.exit(1)
         return ""
 
@@ -456,7 +453,7 @@ def run_analysis(
     - If content_or_url is str: treated as MinIO path (bucket/key) or HTTP(S) URL;
       file is fetched and filename is derived from key/URL. The filename argument is ignored.
 
-    Uses repo `.env`/environment variables (LLM_*) for Azure OpenAI configuration.
+    Uses repo `.env`/environment variables (LLM_*) for LiteLLM proxy configuration.
     Returns analysis text or empty string on error.
     """
     content = None
@@ -478,7 +475,7 @@ def run_analysis(
         logger.warning("run_analysis_invalid_input", input_type=type(content_or_url).__name__)
         return ""
 
-    if not content or not pd or AzureOpenAI is None:
+    if not content or not pd or OpenAI is None:
         logger.warning("run_analysis_skipped", reason="no_content_or_missing_deps", has_content=bool(content))
         return ""
     ext = Path(resolved_filename).suffix.lower() or ".xlsx"
@@ -491,7 +488,7 @@ def run_analysis(
             return ""
         excel_data["filename"] = Path(resolved_filename).name
         prompt = create_analysis_prompt(excel_data)
-        config = get_azure_openai_env_config()
+        config = get_llm_proxy_config()
         logger.info("run_analysis_calling_gpt", filename=resolved_filename)
         analysis = analyze_with_gpt(prompt, config, quiet=True) or ""
         if analysis:
@@ -509,11 +506,11 @@ def main():
     if not pd:
         print("❌ Error: pandas is required. Install with: pip install pandas openpyxl")
         sys.exit(1)
-    if AzureOpenAI is None:
-        print("❌ Error: openai package required. Install with: pip install openai")
+    if OpenAI is None:
+        print("\u274c Error: openai package required. Install with: pip install openai")
         sys.exit(1)
     parser = argparse.ArgumentParser(
-        description="Analyze Excel files using Azure OpenAI (config from .env / environment variables)",
+        description="Analyze Excel files using LiteLLM proxy (config from .env / environment variables)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -526,7 +523,7 @@ Examples:
     args = parser.parse_args()
 
     print("\n" + "=" * 80)
-    print("EXCEL FILE ANALYZER - Azure OpenAI")
+    print("EXCEL FILE ANALYZER - LiteLLM Proxy")
     print("=" * 80)
 
     # Validate file exists
@@ -540,7 +537,7 @@ Examples:
         sys.exit(1)
 
     try:
-        config = get_azure_openai_env_config()
+        config = get_llm_proxy_config()
 
         # Step 1: Read Excel file
         excel_data = read_excel_file(args.excel_file)
@@ -562,7 +559,7 @@ Examples:
     except Exception as e:
         print(f"\n❌ Error: {e}")
         print("\nMake sure you have:")
-        print("1. Created .env file with LLM_API_KEY, LLM_API_BASE, LLM_API_VERSION, LLM_DEPLOYMENT/LLM_MODEL")
+        print("1. Created .env file with LLM_API_KEY, LLM_API_BASE, LLM_MODEL")
         print("2. Installed dependencies: pip install pandas openpyxl")
         print("3. Valid Excel file path\n")
         sys.exit(1)

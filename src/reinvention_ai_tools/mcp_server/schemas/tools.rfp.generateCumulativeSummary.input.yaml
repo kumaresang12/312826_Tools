@@ -81,8 +81,8 @@ input_schema:
             max_tokens:
               type: integer
               minimum: 512
-              maximum: 128000
-              description: 'Max LLM output tokens. Aligns with CUMULATIVE_SUMMARY_MAX_OUTPUT_TOKENS_PER_CALL (default 20000) and modern model limits (e.g. GPT-4o, Claude 3.5 support 128k).'
+              maximum: 32000
+              description: 'Max LLM output tokens for the final summary response. Runtime is additionally clamped by CUMULATIVE_SUMMARY_MAX_OUTPUT_TOKENS_PER_CALL.'
               default: 2500
 examples:
   - tenant_id: 'acme'

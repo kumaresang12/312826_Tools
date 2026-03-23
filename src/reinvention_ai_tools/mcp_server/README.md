@@ -115,13 +115,17 @@ MCP_HTTP_PORT=9000 MCP_HTTP_HOST=127.0.0.1 python -m reinvention_ai_tools.mcp_se
 
 MinIO and bucket settings are read by `storage/minio_client.py`: it uses
 `os.getenv()` first, with fallbacks from `reinvention_ai_tools.config.settings`
-(which loads `.env` via pydantic-settings). JTBD tools call `load_dotenv()` at
-import time, using the repo root `.env` file.
+(which loads `.env` via pydantic-settings). The `text_to_pptx` and other JTBD
+tools call `load_dotenv()` at import time, so any `.env` in the **process
+working directory** is also loaded when the MCP server starts.
 
 **Where to put `.env`**
 
-- Use the repo root `.env` (e.g. `C:\\Users\\achint.kashyap\\Desktop\\reinvention.tools\\.env`).
-- Tools load this file explicitly; the current working directory does not affect it.
+- Use a `.env` file in the directory from which you run the MCP server (e.g.
+  `packages/tools/` or the repo root when you run
+  `python -m reinvention_ai_tools.mcp_server` or start the app from there).
+- Ensure that directory is the current working directory when the process
+  starts, so `load_dotenv()` finds the file.
 
 **Variables used by `storage/minio_client.py` (and thus by `text_to_pptx` and
 other tools when storing to MinIO)**

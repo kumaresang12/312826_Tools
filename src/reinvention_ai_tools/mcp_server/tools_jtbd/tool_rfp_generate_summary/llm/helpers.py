@@ -10,19 +10,15 @@ BLUEPRINT_CHUNK_OVERLAP = 500
 
 
 def llm_api_key() -> str:
-    return str(os.getenv("LLMLITE_API_KEY") or os.getenv("LLM_API_KEY") or "").strip()
+    return str(os.getenv("LLM_API_KEY") or "").strip()
 
 
 def llm_api_base() -> str:
     return str(os.getenv("LLM_API_BASE") or "").strip()
 
 
-def llm_api_version() -> str:
-    return str(os.getenv("LLM_API_VERSION") or "").strip()
-
-
-def llm_deployment() -> str:
-    return str(os.getenv("LLM_DEPLOYMENT") or os.getenv("LLM_MODEL") or "").strip()
+def llm_model() -> str:
+    return str(os.getenv("LLM_MODEL") or "").strip()
 
 
 def llm_temperature_default() -> float:
@@ -32,66 +28,13 @@ def llm_temperature_default() -> float:
         return 0.2
 
 
-def llm_temperature_for_request(temperature: float, api_base: str) -> float:
-    if (api_base or "").strip():
-        return 1.0
-    return temperature
-
-
-def ensure_azure_env(api_key: str) -> None:
-    base = llm_api_base()
-    if not base:
-        return
-    os.environ["AZURE_API_BASE"] = base
-    if api_key:
-        os.environ["AZURE_API_KEY"] = api_key
-    version = llm_api_version()
-    if version:
-        os.environ["AZURE_API_VERSION"] = version
-
-
-def ensure_groq_api_key(api_key: str) -> None:
-    if not api_key or not api_key.strip().startswith("gsk_"):
-        return
-    if os.getenv("GROQ_API_KEY"):
-        return
-    os.environ["GROQ_API_KEY"] = api_key.strip()
-
-
-def is_openai_style_model(model: str) -> bool:
-    m = str(model or "").strip().lower()
-    return m.startswith("gpt-") or m.startswith("gpt4") or m.startswith("o1-") or m == "gpt-4o"
-
-
 def litellm_model(model: str, api_key: str, api_base: str | None = None) -> str:
+    """Return the model string for litellm, prefixed with 'openai/' for proxy compatibility."""
     model = str(model or "").strip()
     if not model:
-        model = str(os.getenv("LLM_MODEL") or "").strip()
-
-    base = (
-        (api_base or "").strip()
-        or llm_api_base()
-        or str(os.getenv("AZURE_API_BASE") or "").strip()
-        or str(os.getenv("OPENAI_API_BASE") or "").strip()
-    ).strip()
-    if base:
-        deployment = llm_deployment() or model or "gpt-5.2-chat"
-        return f"azure/{deployment}"
-    if not model:
-        return model
-    if "/" in model:
-        return model
-
-    api_key = (api_key or "").strip()
-    if api_key.startswith("gsk_") and is_openai_style_model(model):
-        env_model = str(os.getenv("LLMLITE_MODEL") or os.getenv("LLM_MODEL") or "").strip()
-        if env_model:
-            model = env_model
-            if "/" in model:
-                return model
-            return f"groq/{model}"
-    if api_key.startswith("gsk_"):
-        return f"groq/{model}"
+        model = llm_model()
+    if model and "/" not in model:
+        return f"openai/{model}"
     return model
 
 
@@ -215,7 +158,8 @@ def normalize_blueprint_llm_content(content: str, *, max_len: int = 50000) -> st
     return s
 
 
-def derisk_vocabulary_for_azure(text: str) -> str:
+def sanitize_vocabulary(text: str) -> str:
+    """Sanitize vocabulary that may trigger content filters."""
     if not text:
         return ""
     out = str(text)
@@ -234,6 +178,10 @@ def derisk_vocabulary_for_azure(text: str) -> str:
     out = re.sub(r"\breduction\s+potential\b", "optimization potential", out, flags=re.IGNORECASE)
     out = re.sub(r"\bboard-ready\s+storyline\b", "executive summary", out, flags=re.IGNORECASE)
     return out
+
+
+# Keep backward-compatible alias
+derisk_vocabulary_for_azure = sanitize_vocabulary
 
 
 def sanitize_for_content_policy(text: str, max_chars: int = 6000) -> str:

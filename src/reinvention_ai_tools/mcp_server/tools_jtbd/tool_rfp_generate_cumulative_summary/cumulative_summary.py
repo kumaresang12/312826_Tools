@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import copy
 import io
+import ipaddress
 import json
 import os
 import re
+import socket
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -47,7 +49,17 @@ _URL_FETCH_CONCURRENCY = max(1, _env_int("CUMULATIVE_SUMMARY_URL_CONCURRENCY", 4
 _MAX_CONTEXT_TOKENS = _env_int("CUMULATIVE_SUMMARY_MAX_CONTEXT_TOKENS", 200_000)
 _PROMPT_TOKEN_BUFFER = _env_int("CUMULATIVE_SUMMARY_PROMPT_TOKEN_BUFFER", 3_000)
 _COMPRESS_CHUNK_TOKENS = _env_int("CUMULATIVE_SUMMARY_COMPRESS_CHUNK_TOKENS", 40_000)
-_MAX_OUTPUT_TOKENS_PER_CALL = _env_int("CUMULATIVE_SUMMARY_MAX_OUTPUT_TOKENS_PER_CALL", 20_000)
+_MAX_OUTPUT_TOKENS_PER_CALL = _env_int("CUMULATIVE_SUMMARY_MAX_OUTPUT_TOKENS_PER_CALL", 32_000)
+_METADATA_HOSTNAMES = {
+    "metadata",
+    "metadata.google.internal",
+    "instance-data",
+}
+_METADATA_IPS = {
+    ipaddress.ip_address("169.254.169.254"),
+    ipaddress.ip_address("169.254.170.2"),
+    ipaddress.ip_address("100.100.100.200"),
+}
 
 
 def _make_timestamp_suffix() -> str:
@@ -123,6 +135,73 @@ def _infer_filename_from_url(url: str) -> str | None:
     return None
 
 
+def _allowed_http_hosts() -> list[str]:
+    raw = str(os.getenv("CUMULATIVE_SUMMARY_ALLOWED_HTTP_HOSTS", "") or "").strip()
+    if not raw:
+        return []
+    return [part.strip().lower() for part in raw.split(",") if part.strip()]
+
+
+def _host_matches_allowed(host: str, allowed: list[str]) -> bool:
+    host_l = host.lower()
+    for entry in allowed:
+        if host_l == entry or host_l.endswith(f".{entry}"):
+            return True
+    return False
+
+
+def _is_disallowed_ip(ip: ipaddress._BaseAddress) -> bool:
+    if ip in _METADATA_IPS:
+        return True
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+async def _validate_http_url_for_fetch(url: str) -> tuple[bool, str | None]:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        return False, "unsupported_scheme"
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False, "missing_host"
+    if host == "localhost" or host in _METADATA_HOSTNAMES:
+        return False, "disallowed_host"
+    allowed_hosts = _allowed_http_hosts()
+    if allowed_hosts and not _host_matches_allowed(host, allowed_hosts):
+        return False, "host_not_in_allowlist"
+    try:
+        ip = ipaddress.ip_address(host)
+        if _is_disallowed_ip(ip):
+            return False, "disallowed_ip"
+        return True, None
+    except ValueError:
+        pass
+    default_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = await asyncio.to_thread(
+            socket.getaddrinfo, host, default_port, type=socket.SOCK_STREAM
+        )
+    except Exception:
+        return False, "dns_resolution_failed"
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        try:
+            resolved = ipaddress.ip_address(sockaddr[0])
+        except Exception:
+            continue
+        if _is_disallowed_ip(resolved):
+            return False, "disallowed_resolved_ip"
+    return True, None
+
+
 async def _fetch_document_bytes(url: str) -> tuple[bytes | None, str | None, bool]:
     url = str(url or "").strip()
     if not url:
@@ -133,6 +212,10 @@ async def _fetch_document_bytes(url: str) -> tuple[bytes | None, str | None, boo
         return get_object_bytes(bucket, key), None, False
     parsed = urlparse(url)
     if parsed.scheme in {"http", "https"}:
+        is_safe, reason = await _validate_http_url_for_fetch(url)
+        if not is_safe:
+            logger.warning("document_url_rejected", url=url, reason=reason)
+            return None, None, False
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 async with client.stream("GET", url) as response:
@@ -355,16 +438,19 @@ async def _build_evidence_items(
         }
         return idx, item
 
-    async def _gather_with_limit(tasks: list[asyncio.Task]) -> list[dict[str, Any]]:
-        if not tasks:
+    async def _gather_with_limit(urls: list[str]) -> list[dict[str, Any]]:
+        if not urls:
             return []
         sem = asyncio.Semaphore(_URL_FETCH_CONCURRENCY)
 
-        async def _runner(task: asyncio.Task) -> tuple[int, dict[str, Any]]:
+        async def _runner(idx: int, url: str) -> tuple[int, dict[str, Any]]:
             async with sem:
-                return await task
+                return await _build_url_item(idx, url)
 
-        results = await asyncio.gather(*[_runner(task) for task in tasks], return_exceptions=True)
+        results = await asyncio.gather(
+            *[_runner(idx, url) for idx, url in enumerate(urls)],
+            return_exceptions=True,
+        )
         items: list[tuple[int, dict[str, Any]]] = []
         for r in results:
             if isinstance(r, Exception):
@@ -374,9 +460,8 @@ async def _build_evidence_items(
             items.append((idx, item))
         return [item for _, item in sorted(items, key=lambda v: v[0])]
 
-    url_tasks = [asyncio.create_task(_build_url_item(idx, url)) for idx, url in enumerate(document_urls)]
-    if url_tasks:
-        evidence_items.extend(await _gather_with_limit(url_tasks))
+    if document_urls:
+        evidence_items.extend(await _gather_with_limit(document_urls))
     source_counts = {
         "chat_turns": len(chat_history),
         "documents": len(document_urls),
@@ -654,6 +739,8 @@ async def _summarize_text_to_budget(
     api_version: str,
     temperature: float,
 ) -> tuple[str, dict[str, Any]]:
+    if target_tokens <= 0:
+        return "", {"compressed": bool((text or "").strip()), "passes": 0, "reason": "non_positive_target"}
     if _estimate_tokens(text) <= target_tokens:
         return text, {"compressed": False, "passes": 0}
     if not model or not api_key:
@@ -899,7 +986,8 @@ class CumulativeSummaryTool(ToolBase):
         api_version = _llm_api_version()
         temperature_param = float(params.get("temperature", _llm_temperature_default()))
         temperature = _llm_temperature_for_request(temperature_param, api_base)
-        max_tokens = int(params.get("max_tokens", 2500))
+        requested_max_tokens = int(params.get("max_tokens", 2500))
+        max_tokens = max(1, min(_MAX_OUTPUT_TOKENS_PER_CALL, requested_max_tokens))
 
         summary_model = str(policy.get("summary_model") or "").strip()
         fallback_model = str(policy.get("fallback_model") or "").strip()
@@ -1053,13 +1141,21 @@ class CumulativeSummaryTool(ToolBase):
             },
             "model_used": model_used,
             "summary_length": len(summary_text or ""),
+            "token_limits": {
+                "max_output_tokens_per_call": _MAX_OUTPUT_TOKENS_PER_CALL,
+                "max_tokens_requested": requested_max_tokens,
+                "max_tokens_effective": max_tokens,
+                "max_tokens_clamped": requested_max_tokens != max_tokens,
+            },
         }
         if truncation_sources:
             metrics["limits_hit"] = truncation_info
         if compression_meta:
-            metrics["context_compression"] = compression_meta
-        if compression_meta.get("compressed"):
-            metrics["compression"] = compression_meta
+            compressed_any = any(
+                isinstance(meta, dict) and bool(meta.get("compressed"))
+                for meta in compression_meta.values()
+            )
+            metrics["context_compression"] = {**compression_meta, "compressed_any": compressed_any}
 
         metrics_payload = copy.deepcopy(metrics)
         metrics_payload = _strip_self_from_metrics(metrics_payload)
