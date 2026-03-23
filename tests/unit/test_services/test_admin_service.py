@@ -268,3 +268,201 @@ async def test_invoke_tool_success(admin_service, mock_db_session):
             call_args = mock_execute.call_args[1]
             assert call_args["target"] == "http://localhost:8025/api/tools/test.tool/execute"
             assert call_args["payload"] == {"arguments": {"key": "value"}}
+
+
+# =============================================================================
+# invoke_tool – Kafka event emission tests
+# =============================================================================
+
+_PATCH_SEND_EVENT = "reinvention_ai_tools.backend.services.admin_service.send_event"
+
+# Minimal MCP result that satisfies _extract_bucket_key without parsing JSON text
+_MCP_RESULT = {"bucket": "test-bucket", "key": "tool-output/result.json"}
+
+
+@pytest.fixture()
+def invoke_request():
+    return ToolInvokeRequest(
+        tool_id="test.tool",
+        version="1.0.0",
+        payload={"key": "value"},
+        tenant_id="tenant-1",
+        region="eu-west-1",
+    )
+
+
+@pytest.fixture()
+def tool_with_open_schema():
+    t = MagicMock()
+    t.tool_id = "test.tool"
+    t.version = "1.0.0"
+    t.input_schema = {"type": "object"}
+    return t
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_emits_invoked_event(admin_service, invoke_request, tool_with_open_schema):
+    """tools.tool.invoked is emitted with correct context before tool execution."""
+    admin_service.db.get_tool.return_value = tool_with_open_schema
+
+    with patch(_PATCH_SEND_EVENT, new_callable=AsyncMock) as mock_send, \
+         patch.object(AdminService, "_invoke_mcp_tool", new_callable=AsyncMock, return_value=_MCP_RESULT), \
+         patch.object(AdminService, "_persist_artifact", new_callable=AsyncMock, return_value={"id": "art-1"}):
+
+        await admin_service.invoke_tool(invoke_request)
+
+    invoked = [c for c in mock_send.call_args_list if c.kwargs.get("event_type") == "tools.tool.invoked"]
+    assert len(invoked) == 1, "Expected exactly one tools.tool.invoked call"
+
+    ctx = invoked[0].kwargs["context"]
+    assert ctx.tool_id == "test.tool"
+    assert ctx.tenant_id == "tenant-1"
+    assert ctx.region == "eu-west-1"
+    assert ctx.actor_type == "system"
+
+    sent_payload = invoked[0].kwargs.get("payload", {})
+    assert sent_payload.get("tool_id") == "test.tool"
+    assert sent_payload.get("version") == "1.0.0"
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_emits_completed_event_on_success(admin_service, invoke_request, tool_with_open_schema):
+    """tools.tool.completed is emitted with status=success and a non-negative latency_ms."""
+    admin_service.db.get_tool.return_value = tool_with_open_schema
+
+    with patch(_PATCH_SEND_EVENT, new_callable=AsyncMock) as mock_send, \
+         patch.object(AdminService, "_invoke_mcp_tool", new_callable=AsyncMock, return_value=_MCP_RESULT), \
+         patch.object(AdminService, "_persist_artifact", new_callable=AsyncMock, return_value={"id": "art-1"}):
+
+        await admin_service.invoke_tool(invoke_request)
+
+    completed = [c for c in mock_send.call_args_list if c.kwargs.get("event_type") == "tools.tool.completed"]
+    assert len(completed) == 1, "Expected exactly one tools.tool.completed call"
+
+    ctx = completed[0].kwargs["context"]
+    assert ctx.tool_id == "test.tool"
+    assert ctx.tenant_id == "tenant-1"
+    assert ctx.status == "success"
+    assert ctx.latency_ms >= 0
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_emits_both_invoked_and_completed_on_success(admin_service, invoke_request, tool_with_open_schema):
+    """Both invoked and completed are emitted (and no failed) on the happy path."""
+    admin_service.db.get_tool.return_value = tool_with_open_schema
+
+    with patch(_PATCH_SEND_EVENT, new_callable=AsyncMock) as mock_send, \
+         patch.object(AdminService, "_invoke_mcp_tool", new_callable=AsyncMock, return_value=_MCP_RESULT), \
+         patch.object(AdminService, "_persist_artifact", new_callable=AsyncMock, return_value={"id": "art-1"}):
+
+        await admin_service.invoke_tool(invoke_request)
+
+    event_types = [c.kwargs.get("event_type") for c in mock_send.call_args_list]
+    assert "tools.tool.invoked" in event_types
+    assert "tools.tool.completed" in event_types
+    assert "tools.tool.failed" not in event_types
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_emits_failed_event_on_execution_error(admin_service, invoke_request, tool_with_open_schema):
+    """tools.tool.failed is emitted with status=failure and correct error_code when tool execution raises."""
+    admin_service.db.get_tool.return_value = tool_with_open_schema
+
+    with patch(_PATCH_SEND_EVENT, new_callable=AsyncMock) as mock_send, \
+         patch.object(AdminService, "_invoke_mcp_tool", new_callable=AsyncMock,
+                      side_effect=RuntimeError("MCP timeout")):
+
+        with pytest.raises(RuntimeError, match="MCP timeout"):
+            await admin_service.invoke_tool(invoke_request)
+
+    failed = [c for c in mock_send.call_args_list if c.kwargs.get("event_type") == "tools.tool.failed"]
+    assert len(failed) == 1, "Expected exactly one tools.tool.failed call"
+
+    ctx = failed[0].kwargs["context"]
+    assert ctx.tool_id == "test.tool"
+    assert ctx.status == "failure"
+    assert ctx.latency_ms >= 0
+    assert failed[0].kwargs.get("error_code") == "RuntimeError"
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_failed_includes_error_message_in_payload(admin_service, invoke_request, tool_with_open_schema):
+    """tools.tool.failed payload contains the error_message from the raised exception."""
+    admin_service.db.get_tool.return_value = tool_with_open_schema
+
+    with patch(_PATCH_SEND_EVENT, new_callable=AsyncMock) as mock_send, \
+         patch.object(AdminService, "_invoke_mcp_tool", new_callable=AsyncMock,
+                      side_effect=ValueError("schema mismatch")):
+
+        with pytest.raises(ValueError):
+            await admin_service.invoke_tool(invoke_request)
+
+    failed = [c for c in mock_send.call_args_list if c.kwargs.get("event_type") == "tools.tool.failed"]
+    assert len(failed) == 1
+    assert "schema mismatch" in failed[0].kwargs.get("payload", {}).get("error_message", "")
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_does_not_emit_completed_on_failure(admin_service, invoke_request, tool_with_open_schema):
+    """tools.tool.completed must NOT be emitted when tool execution raises."""
+    admin_service.db.get_tool.return_value = tool_with_open_schema
+
+    with patch(_PATCH_SEND_EVENT, new_callable=AsyncMock) as mock_send, \
+         patch.object(AdminService, "_invoke_mcp_tool", new_callable=AsyncMock,
+                      side_effect=RuntimeError("fail")):
+
+        with pytest.raises(RuntimeError):
+            await admin_service.invoke_tool(invoke_request)
+
+    event_types = [c.kwargs.get("event_type") for c in mock_send.call_args_list]
+    assert "tools.tool.completed" not in event_types
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_does_not_emit_invoked_when_tool_not_found(admin_service, invoke_request):
+    """No Kafka events are emitted when the tool lookup fails (raised before any send_event)."""
+    admin_service.db.get_tool.return_value = None
+
+    with patch(_PATCH_SEND_EVENT, new_callable=AsyncMock) as mock_send:
+        with pytest.raises(ValueError, match="not found"):
+            await admin_service.invoke_tool(invoke_request)
+
+    mock_send.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_proceeds_when_send_event_raises_on_invoked(admin_service, invoke_request, tool_with_open_schema):
+    """If the invoked send_event call raises, the tool still executes and returns a result."""
+    admin_service.db.get_tool.return_value = tool_with_open_schema
+
+    with patch(_PATCH_SEND_EVENT, new_callable=AsyncMock, side_effect=Exception("Kafka down")), \
+         patch.object(AdminService, "_invoke_mcp_tool", new_callable=AsyncMock, return_value=_MCP_RESULT), \
+         patch.object(AdminService, "_persist_artifact", new_callable=AsyncMock, return_value={"id": "art-1"}):
+
+        result = await admin_service.invoke_tool(invoke_request)
+
+    assert result.tool_id == "test.tool"
+    assert result.version == "1.0.0"
+
+
+@pytest.mark.asyncio
+async def test_invoke_tool_proceeds_when_send_event_raises_on_completed(admin_service, invoke_request, tool_with_open_schema):
+    """If only the completed send_event raises, the main method still returns a result."""
+    admin_service.db.get_tool.return_value = tool_with_open_schema
+
+    call_count = 0
+
+    async def send_side_effect(**kwargs):
+        nonlocal call_count
+        call_count += 1
+        if kwargs.get("event_type") == "tools.tool.completed":
+            raise Exception("Kafka down on completed")
+
+    with patch(_PATCH_SEND_EVENT, side_effect=send_side_effect), \
+         patch.object(AdminService, "_invoke_mcp_tool", new_callable=AsyncMock, return_value=_MCP_RESULT), \
+         patch.object(AdminService, "_persist_artifact", new_callable=AsyncMock, return_value={"id": "art-1"}):
+
+        result = await admin_service.invoke_tool(invoke_request)
+
+    assert result.tool_id == "test.tool"
+    assert call_count >= 1  # at least invoked was attempted

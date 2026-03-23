@@ -580,6 +580,7 @@ class AdminService:
             raise
 
         try:
+            _latency_ms = int((time.monotonic() - _start) * 1000)
             await send_event(
                 event_type="tools.tool.completed",
                 context=EventContext(
@@ -587,12 +588,12 @@ class AdminService:
                     tenant_id=request.tenant_id,
                     region=request.region,
                     status="success",
-                    latency_ms=int((time.monotonic() - _start) * 1000),
+                    latency_ms=_latency_ms,
                     actor_type="system",
                 ),
                 payload={
                     "tool_id": request.tool_id,
-                    "latency_ms": int((time.monotonic() - _start) * 1000),
+                    "latency_ms": _latency_ms,
                 },
             )
         except Exception:

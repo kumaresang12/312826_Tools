@@ -16,6 +16,7 @@ from .registry.tool import Tool, validate_tool_id
 from .registry.tool_registry import get_registry, register_tools
 from .tools import ExecutionContext, ToolBase, ToolResult
 from .services.idempotency import IdempotencyChecker
+from reinvention_ai_tools.config import settings
 
 __version__ = "0.1.0"
 
@@ -339,6 +340,7 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
                 pass
             raise
 
+        _latency_ms = int((time.monotonic() - _start) * 1000)
         try:
             await send_event(
                 event_type="tools.tool.completed",
@@ -349,13 +351,13 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
                     run_id=ctx.hub_run_id,
                     tool_id=tool_name,
                     status="success",
-                    latency_ms=int((time.monotonic() - _start) * 1000),
+                    latency_ms=_latency_ms,
                     actor_type="system",
                     jwt_token=_jwt,
                 ),
                 payload={
                     "tool_id": tool_name,
-                    "latency_ms": int((time.monotonic() - _start) * 1000),
+                    "latency_ms": _latency_ms,
                 },
             )
         except Exception:
@@ -403,8 +405,11 @@ def run_server(
     if not any(isinstance(f, _SuppressClosedResourceErrorFilter) for f in _mcp_logger.filters):
         _mcp_logger.addFilter(_SuppressClosedResourceErrorFilter())
 
-    # Enable DEBUG logging for the connectors package so Kafka/JWT trace logs are visible
-    logging.getLogger("event_library").setLevel(logging.DEBUG)
+    # EVENT_LIBRARY_LOG_LEVEL (e.g. "DEBUG"). Defaulting to DEBUG for every
+    if settings.EVENT_LIBRARY_LOG_LEVEL:
+        logging.getLogger("event_library").setLevel(
+            settings.EVENT_LIBRARY_LOG_LEVEL.upper()
+        )
 
     # Tool registration / binding must happen before the server starts accepting connections
     _ensure_tools_registered_and_bound()

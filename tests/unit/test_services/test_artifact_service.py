@@ -393,6 +393,126 @@ class TestArtifactServiceCreate:
         # Verify lineage was created (3 adds: lineage, artifact, version)
         assert mock_db.add.call_count >= 3
 
+    @patch('tools.services.artifact_service.send_event')
+    @patch('tools.services.artifact_service.AsyncSessionLocal')
+    @patch('tools.services.artifact_service.RedisClient')
+    @patch('tools.services.artifact_service.copy_file_into_artifact')
+    @patch('tools.services.artifact_service.minio_client')
+    @patch('tools.services.artifact_service.delete_temp_artifact')
+    @pytest.mark.asyncio
+    async def test_create_artifact_emits_created_event(
+        self,
+        mock_delete_temp,
+        mock_minio_client,
+        mock_copy_file,
+        mock_redis_class,
+        mock_session_class,
+        mock_send_event,
+    ):
+        """On success, send_event is called once with event_type tools.artifact.created
+        and context fields matching the request/tenant."""
+        mock_send_event.return_value = None
+
+        mock_db = create_mock_async_session()
+        async_context_manager = AsyncMock()
+        async_context_manager.__aenter__.return_value = mock_db
+        async_context_manager.__aexit__.return_value = None
+        mock_session_class.return_value = async_context_manager
+
+        mock_redis = Mock()
+        mock_redis.get.return_value = None
+        mock_redis_class.return_value = mock_redis
+
+        mock_copy_file.return_value = {
+            "bucket": "artifacts-us-east",
+            "object_name": "test-tenant/document/test-file.md",
+            "sha256": "abc123def456",
+        }
+
+        mock_stat = Mock()
+        mock_stat.size = 2048
+        mock_stat.etag = "etag-123"
+        mock_minio_client.stat_object.return_value = mock_stat
+
+        request = create_test_artifact_request(
+            tenant_id="test-tenant",
+            artifact_type=SUPPORTED_ARTIFACT_TYPES.DOCUMENT,
+        )
+
+        service = ArtifactService()
+        result = await service.create_artifact(request, "test-tenant", "us-east-1", Response())
+
+        assert result is not None
+
+        mock_send_event.assert_awaited_once()
+        call_kwargs = mock_send_event.call_args
+
+        assert call_kwargs.kwargs.get("event_type") == "tools.artifact.created"
+
+        context = call_kwargs.kwargs.get("context")
+        assert context is not None
+        assert context.tenant_id == "test-tenant"
+        assert context.tool_id == request.metadata.created_by_tool
+        assert context.actor_type == "system"
+
+        payload = call_kwargs.kwargs.get("payload")
+        assert payload is not None
+        assert payload["artifact_type"] == SUPPORTED_ARTIFACT_TYPES.DOCUMENT.value
+        assert payload["tool_id"] == request.metadata.created_by_tool
+
+    @patch('tools.services.artifact_service.send_event')
+    @patch('tools.services.artifact_service.AsyncSessionLocal')
+    @patch('tools.services.artifact_service.RedisClient')
+    @patch('tools.services.artifact_service.copy_file_into_artifact')
+    @patch('tools.services.artifact_service.minio_client')
+    @patch('tools.services.artifact_service.delete_temp_artifact')
+    @pytest.mark.asyncio
+    async def test_create_artifact_send_event_exception_is_swallowed(
+        self,
+        mock_delete_temp,
+        mock_minio_client,
+        mock_copy_file,
+        mock_redis_class,
+        mock_session_class,
+        mock_send_event,
+    ):
+        """When send_event raises an exception, create_artifact still returns the
+        artifact successfully — the exception must not propagate to the caller."""
+        mock_send_event.side_effect = RuntimeError("Kafka unavailable")
+
+        mock_db = create_mock_async_session()
+        async_context_manager = AsyncMock()
+        async_context_manager.__aenter__.return_value = mock_db
+        async_context_manager.__aexit__.return_value = None
+        mock_session_class.return_value = async_context_manager
+
+        mock_redis = Mock()
+        mock_redis.get.return_value = None
+        mock_redis_class.return_value = mock_redis
+
+        mock_copy_file.return_value = {
+            "bucket": "artifacts-us-east",
+            "object_name": "test-tenant/document/test-file.md",
+            "sha256": "abc123def456",
+        }
+
+        mock_stat = Mock()
+        mock_stat.size = 2048
+        mock_stat.etag = "etag-123"
+        mock_minio_client.stat_object.return_value = mock_stat
+
+        request = create_test_artifact_request(
+            tenant_id="test-tenant",
+            artifact_type=SUPPORTED_ARTIFACT_TYPES.DOCUMENT,
+        )
+
+        service = ArtifactService()
+        result = await service.create_artifact(request, "test-tenant", "us-east-1", Response())
+
+        assert result is not None
+        assert result.tenant_id == "test-tenant"
+        mock_send_event.assert_awaited_once()
+
 
 class TestArtifactServiceGet:
     """Test suite for ArtifactService.get_artifact method"""
