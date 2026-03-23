@@ -2,13 +2,29 @@
 
 **This directory contains working POC files for OpenTelemetry auto-instrumentation setup for Tools service**
 
+> **Note:** This POC is part of a multi-service OpenTelemetry setup. For Connectors service POC files, see the [312826_Connectors repository](https://github.com/Accenture-NEU/312826_Connectors).
+
 ---
 
 ## Documentation
 
 **For complete setup instructions, file mappings, and testing procedures, please refer to:**
 
-📖 **[Connectors POC README](../../312826_Connectors/poc/poc_auto_instrumentation_otel/README.md)**
+📖 **[Connectors POC README](../../312826_Connectors/poc/poc_auto_instrumentation_otel/README.md)** (if both repos are cloned side-by-side)
+
+> **Path explanation:** `../../312826_Connectors` refers to the Connectors repository cloned at the same level as this Tools repository.
+> 
+> **Expected directory structure:**
+> ```
+> parent-folder/
+> ├── 312826_Tools/          (this repository)
+> │   └── poc/poc_auto_instrumentation_otel/
+> └── 312826_Connectors/     (separate repository)
+>     └── poc/poc_auto_instrumentation_otel/
+> ```
+> 
+> **If viewing this PR standalone** (without the Connectors repo), find the Connectors POC at:
+> - 🔗 **GitHub:** [312826_Connectors Repository](https://github.com/Accenture-NEU/312826_Connectors)
 
 The Connectors POC README contains comprehensive documentation covering:
 - How to replace original files with POC files
@@ -49,4 +65,6 @@ curl http://localhost:8000/health
 
 ---
 
-**For detailed instructions, see:** `312826_Connectors/poc/poc_auto_instrumentation_otel/README.md`
+**For detailed instructions, see:**
+- **Local (if repos are side-by-side):** `312826_Connectors/poc/poc_auto_instrumentation_otel/README.md`
+- **GitHub:** [312826_Connectors Repository](https://github.com/Accenture-NEU/312826_Connectors)
