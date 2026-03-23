@@ -18,7 +18,7 @@ class PolicyAnnotations(BaseModel):
     required_redaction: Optional[bool] = None
 
 class ToolRegistrationRequest(BaseModel):
-    tool_id: str = Field(..., pattern=r'^tools\.[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)?$', example="tools.rfp.parseProposal")
+    tool_id: str = Field(..., pattern=r'^tools\.[a-z0-9_]+\.[A-Za-z0-9_]+$', example="tools.rfp.parseProposal")
     version: str = Field(..., pattern=r'^\d+\.\d+\.\d+$', example="1.0.0")
     implementation_json: Dict[str, Any]
     registration_type: str = Field(..., example="standard")

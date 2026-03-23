@@ -1,42 +1,84 @@
-# Welcome to the Tools Module of ReInvention.AI Platform
+# Tools
 
-Tools is a standalone product made of:
-1. A portfolio of Domain MCP tool servers that perform concrete “jobs-to-be-done” (JTBD), e.g.:
-   - Turn an RFP into a structured sales proposal
-   - Generate pre-sales journey templates/manifests
-   - Generate compliant executive summaries with citations to artifacts
-2. An enterprise-grade Artifact Storage + Lineage subsystem:
-   - Stores tool outputs as governed artifacts (documents, manifests, code bundles, templates, structured JSON)
-   - Maintains lineage: which tool/version produced it, inputs, references, policies, run IDs, approval IDs, and downstream derivations
-Tools is independently marketable as:
-- “Enterprise AI job automation tools (MCP tool portfolio)”
-- “Governed artifact repository with lineage and compliance evidence”
-- “Reusable automation assets with stable contracts and provenance”
+Multi-tenant platform-as-a-service for domain-specific job execution via Model
+Context Protocol (MCP).
 
+## Overview
 
-## Repository Overview
-This repository is structured to ensure efficient navigation and quick access to relevant production code. It is maintained with a focus on clarity, organization, and adherence to best practices.
+Tools provides:
 
-### Key Features:
-- **Source Code Only**: This repository is strictly for source code. Please avoid committing any artifacts.
-- **Branching Strategy**: We follow a structured branching model with the following branches ([DevOps principles](https://acn-reinvention-ai.atlassian.net/wiki/spaces/RIAI/pages/51183640/DevOps+principles)):
-  - `dev`: For ongoing development.
-  - `release`: For preparing production-ready releases.
-  - `main`: The stable branch for production.
-  - Additional version-related branches may be introduced post-General Availability (GA).
-- **Code Ownership**: The `CODEOWNERS` file defines the responsible individuals or teams for maintaining the repository and ensuring compliance with established rules.
-- **Dynamic Application Scans**: Bruno collections are maintained in a dedicated folder to support dynamic application scanning needs.
+- MCP Tool Execution Engine
+- Artifact Store with versioning and export
+- Tamper-evident Lineage System
+- Multi-format Export with Policy Gates
+- Integration with Hub, Marketplace, Connectors, and Security Spine
 
-## Development Guidelines
-- Follow the [DevOps principles of the ReInvention.AI platform](DevOps principles - Reinvention_AI - Confluence).
-- Keep the repository clean and organized for efficient collaboration.
-- Leverage templates and actions from the following resources:
-  - [Architecture Blueprints](https://github.com/Accenture-NEU/312826_architecture_blueprints)
-  - [CI/CD Actions](https://github.com/Accenture-NEU/312826_ci-cd)
+## Quick Start
 
-## Continuous Integration (CI) Pipeline
-As a contributor, you are responsible for the CI pipeline. Ensure that all changes are matching the guidelines in each static branch. Inform the `neu.riai.devops` team about any newly added artifacts that require deployment pipelines into environments.
+1. Set up environment:
 
----
+   ```bash
+   cp .env.example .env
+   # Edit .env with your configuration
+   ```
 
-Thank you for contributing to the Tools Module! Your efforts help us build and maintain the essential utilities that drive the ReInvention.AI platform.
+2. Install dependencies:
+
+   ```bash
+   pip install -r requirements.txt
+   pip install -r requirements-dev.txt
+   ```
+
+3. Run database migrations:
+
+   ```bash
+   alembic upgrade head
+   ```
+
+4. Start the application:
+   ```bash
+   uvicorn src.reinvention_ai_tools.main:app --reload
+   ```
+
+## Running with Docker
+
+The platform can be easily run using Docker and Docker Compose.
+
+### Prerequisites
+
+- Docker and Docker Compose installed.
+
+### Steps
+
+1. Build and start all services (API, MCP Server, Database, Redis, MinIO):
+
+   ```bash
+   docker-compose up --build
+   ```
+
+2. The services will be available at:
+   - **API**: `http://localhost:8000`
+   - **MCP Server**: `http://localhost:8025`
+   - **MinIO Console**: `http://localhost:9001` (User/Pass:
+     `minioadmin`/`minioadmin`)
+
+3. To run in detached mode:
+
+   ```bash
+   docker-compose up -d
+   ```
+
+4. To stop all services:
+   ```bash
+   docker-compose down
+   ```
+
+## Development
+
+See `docs/development/` for development guidelines.
+
+## Documentation
+
+- Architecture: `docs/architecture/`
+- API: `docs/api/`
+- Deployment: `docs/deployment/`

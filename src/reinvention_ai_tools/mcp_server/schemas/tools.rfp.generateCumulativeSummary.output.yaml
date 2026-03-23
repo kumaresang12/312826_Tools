@@ -1,0 +1,103 @@
+tool: tools.rfp.generateCumulativeSummary
+version: '1.0.0'
+description: 'ToolResult output for cumulative summary generation.'
+output_schema:
+  type: object
+  required:
+    - tool_id
+    - tool_version
+    - schema_version
+    - summarised_text
+    - lineage_record_id
+    - metrics
+  properties:
+    tool_id:
+      type: string
+      enum: ['tools.rfp.generateCumulativeSummary']
+    tool_version:
+      type: string
+    schema_version:
+      type: string
+    summarised_text:
+      type: string
+      description: 'The LLM-generated cumulative summary text for use in chat.'
+    artifact_refs:
+      type: array
+      items:
+        type: string
+      description: 'Empty array; summary text is in summarised_text.'
+    lineage_record_id:
+      type: string
+    metrics:
+      type: object
+      additionalProperties: true
+      required:
+        - processing_status
+        - final_output_type
+        - source_counts
+        - model_policy
+        - coverage_report
+      properties:
+        summarised_text:
+          type: string
+          description: 'The LLM-generated cumulative summary text.'
+        processing_status:
+          type: string
+          enum: ['success', 'partial', 'failure']
+        final_output_type:
+          type: string
+          enum: ['txt']
+        source_counts:
+          type: object
+          properties:
+            chat_turns:
+              type: integer
+            documents:
+              type: integer
+            uploads:
+              type: integer
+        model_policy:
+          type: object
+          properties:
+            summary_model:
+              type: string
+            fallback_model:
+              type: string
+        coverage_report:
+          type: object
+          properties:
+            used_sources:
+              type: array
+              items:
+                type: string
+            missing_sources:
+              type: array
+              items:
+                type: string
+            low_confidence_topics:
+              type: array
+              items:
+                type: string
+        output_path:
+          type: string
+examples:
+  - tool_id: 'tools.rfp.generateCumulativeSummary'
+    tool_version: '1.0.0'
+    schema_version: '1.0.0'
+    summarised_text: 'The discussion centered on architectural foundations...'
+    artifact_refs: []
+    lineage_record_id: 'lineage_001'
+    metrics:
+      processing_status: 'success'
+      final_output_type: 'txt'
+      source_counts:
+        chat_turns: 6
+        documents: 1
+        uploads: 0
+      model_policy:
+        summary_model: 'groq/llama-3.3-70b-versatile'
+        fallback_model: 'groq/llama-3.3-70b-versatile'
+      coverage_report:
+        used_sources: ['last_summary', 'chat_history', 'document_urls']
+        missing_sources: []
+        low_confidence_topics: []

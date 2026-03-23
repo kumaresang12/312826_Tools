@@ -73,14 +73,11 @@ class Settings(BaseSettings):
     MINIO_PUBLIC_ENDPOINT: str = "127.0.0.1:9001"
  
 
-    # LLM Model configuration
+    # LLM configuration (LiteLLM proxy)
     LLM_API_KEY: str = ""
     LLM_MODEL: str = ""
-    # Azure OpenAI (optional): set when using Azure/custom OpenAI endpoint
-    LLM_API_BASE: str = ""
-    LLM_API_VERSION: str = ""
-    LLM_DEPLOYMENT: str = ""  # deployment name; if empty, LLM_MODEL is used for Azure
-    LLM_TEMPERATURE: str = "0.2"  # default temperature for LLM (e.g. GPT-5); overridable per request
+    LLM_API_BASE: str = ""  # LiteLLM proxy URL
+    LLM_TEMPERATURE: str = "0.2"  # default temperature; overridable per request
 
     # Residency
     SUPPORTED_REGIONS: List[str] = ["us-east-1", "eu-west-1"]

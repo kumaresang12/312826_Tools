@@ -102,11 +102,9 @@ services:
       - MINIO_SECURE=false
 
       - MCP_REGISTER_STANDARD_TOOLS_FROM_DB=true
-      - LLM_API_BASE=https://riai-sandbox-eus2-openai.openai.azure.com/
+      - LLM_API_BASE=${LLM_API_BASE}
       - LLM_API_KEY=${LLM_API_KEY}
       - LLM_MODEL=${LLM_MODEL}
-      - LLM_API_VERSION=2024-12-01-preview
-      - LLM_DEPLOYMENT=gpt-5.2-chat
       - LLM_TEMPERATURE=1
 
 volumes:
