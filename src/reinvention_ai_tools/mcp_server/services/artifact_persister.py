@@ -47,7 +47,9 @@ class DefaultArtifactPersister:
             os.getenv("BACKEND_API_URL")
             or getattr(settings, "BACKEND_API_URL", None)
         ).rstrip("/")
-        self._backend_audience = os.getenv("BACKEND_API_AUDIENCE", "hub-backend-core") # Audience string to use when exchanging tokens for backend API access. Should match the client_id of the backend API's Keycloak client.
+        self._backend_audience = os.getenv("BACKEND_API_AUDIENCE", "hub-backend-core") 
+        # Audience string to use when exchanging tokens for backend API access. 
+        #Should match the client_id of the backend API's Keycloak client.
         self._timeout = httpx.Timeout(connect=5.0, read=60.0, write=60.0, pool=10.0)
         self._limits = httpx.Limits(max_connections=300, max_keepalive_connections=100)
 

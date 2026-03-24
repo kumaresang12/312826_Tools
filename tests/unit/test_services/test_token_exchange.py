@@ -23,9 +23,11 @@ class TestExchangeToken:
         assert result == "new-token-123"
         mock_post.assert_called_once()
         call_data = mock_post.call_args
-        assert call_data.kwargs.get("data", call_data[1].get("data", {})).get("grant_type") == \
-            "urn:ietf:params:oauth:grant-type:token-exchange"
-
+        assert (
+            call_data.kwargs.get("data", call_data[1].get("data", {})).get("grant_type")
+            == "urn:ietf:params:oauth:grant-type:token-exchange"
+        )
+        
     @patch("reinvention_ai_tools.mcp_server.services.token_exchange.requests.post")
     def test_keycloak_error(self, mock_post: MagicMock) -> None:
         mock_resp = MagicMock()

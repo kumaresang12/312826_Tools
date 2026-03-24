@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import jwt
 import requests
+import contextvars
 
 from reinvention_ai_tools.config import settings
 
@@ -225,7 +226,6 @@ def authenticate_request(
 # When auth middleware runs, it stores the decoded payload here so downstream
 # tool code can access it via ``get_auth_user()``.
 
-import contextvars
 
 _auth_user_var: contextvars.ContextVar[Optional[Dict[str, Any]]] = contextvars.ContextVar(
     "auth_user", default=None

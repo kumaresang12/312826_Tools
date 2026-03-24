@@ -102,7 +102,11 @@ class _KeycloakAuthMiddleware:
                     required_roles=["tools_executor", "tools_admin"],
                 )
                 # Extract raw token for downstream OBO exchange
-                raw_token = auth_value.split(" ", 1)[1] if auth_value else ""
+                raw_token = ""
+                if is_auth_enabled() and auth_value:
+                    parts = auth_value.split(" ", 1)
+                    if len(parts) == 2 and parts[0].lower() == "bearer":
+                        raw_token = parts[1]                
                 set_auth_context(payload, raw_token)
             except AuthenticationError as exc:
                 # If auth is disabled, this won't be reached (authenticate_request returns placeholder)
@@ -341,8 +345,8 @@ def run_server(
             "json_response": True,
             "stateless_http": True,
             "middleware": [
-                Middleware(_KeycloakAuthMiddleware, mcp_path=path),
                 Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),
+                Middleware(_KeycloakAuthMiddleware, mcp_path=path),
             ],
         }
         if host:
