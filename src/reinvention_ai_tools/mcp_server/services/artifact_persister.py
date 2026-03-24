@@ -11,6 +11,8 @@ import httpx
 import structlog
 
 from reinvention_ai_tools.config import settings
+# from reinvention_ai_tools.mcp_server.services.auth import get_auth_token
+# from reinvention_ai_tools.mcp_server.services.token_exchange import exchange_token
 from reinvention_ai_tools.mcp_server.tools import ExecutionContext, ToolResult
 from reinvention_ai_tools.mcp_server.tools.standard import ArtifactPersistenceResult
 from reinvention_ai_tools.storage.minio_client import build_download_url, ensure_bucket
@@ -45,6 +47,7 @@ class DefaultArtifactPersister:
             os.getenv("BACKEND_API_URL")
             or getattr(settings, "BACKEND_API_URL", None)
         ).rstrip("/")
+        self._backend_audience = os.getenv("BACKEND_API_AUDIENCE", "hub-backend-core") # Audience string to use when exchanging tokens for backend API access. Should match the client_id of the backend API's Keycloak client.
         self._timeout = httpx.Timeout(connect=5.0, read=60.0, write=60.0, pool=10.0)
         self._limits = httpx.Limits(max_connections=300, max_keepalive_connections=100)
 
@@ -105,7 +108,17 @@ class DefaultArtifactPersister:
             else:
                 url = f"{self.backend_api_base}/v1/artifacts"
                 version_payload = payload
+
+            # OBO token exchange: swap caller's token for one scoped to the backend API
+            # subject_token = get_auth_token()            
+            # print(f"Exchanging token for backend API access...")  # Debug log
+            # print(f"Subject token (truncated): {subject_token[:20]}...")  # Debug log (don't print full token in real logs)
+            # backend_token = exchange_token(subject_token, self._backend_audience)
+            # print(f"Exchanged token for backend API access: {backend_token[:20]}...")  # Debug log (don't print full token in real logs)
+            # headers = {"Authorization": f"Bearer {backend_token}"}
+
             async with httpx.AsyncClient(timeout=self._timeout, limits=self._limits) as client:
+                # response = await client.post(url, params=params, json=version_payload, headers=headers)
                 response = await client.post(url, params=params, json=version_payload)
                 response.raise_for_status()
                 artifact = response.json()
