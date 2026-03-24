@@ -46,3 +46,7 @@ anthropic
 pytest
 pytest-asyncio
 pytest-mock
+
+PyJWT
+requests
+cryptography
