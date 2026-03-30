@@ -1,0 +1,120 @@
+tool: tools.rfp.generateSummary
+version: '1.0.0'
+description: 'ToolResult output for proposal PPT generation.'
+output_schema:
+  type: object
+  required:
+    - tool_id
+    - tool_version
+    - schema_version
+    - artifact_refs
+    - lineage_record_id
+    - metrics
+  properties:
+    tool_id:
+      type: string
+      enum: ['tools.rfp.generateSummary']
+    tool_version:
+      type: string
+    schema_version:
+      type: string
+    artifact_refs:
+      type: array
+      items:
+        type: string
+      description: 'References to generated artifacts, including final PPT URL/path and optional summary JSON URL/path.'
+    lineage_record_id:
+      type: string
+    metrics:
+      type: object
+      additionalProperties: true
+      required:
+        - processing_status
+        - final_output_type
+        - source_counts
+        - model_policy
+        - coverage_report
+      properties:
+        processing_status:
+          type: string
+          enum: ['success', 'partial', 'failure']
+        final_output_type:
+          type: string
+          enum: ['pptx']
+        source_counts:
+          type: object
+          properties:
+            chat_turns:
+              type: integer
+            agent_outputs:
+              type: integer
+            documents:
+              type: integer
+        model_policy:
+          type: object
+          properties:
+            extract_model:
+              type: string
+            synthesis_model:
+              type: string
+            fallback_model:
+              type: string
+        coverage_report:
+          type: object
+          properties:
+            used_sources:
+              type: array
+              items:
+                type: string
+            missing_sources:
+              type: array
+              items:
+                type: string
+            low_confidence_topics:
+              type: array
+              items:
+                type: string
+        correlated_summary:
+          type: object
+          additionalProperties: true
+        ppt_payload:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        bucket:
+          type: string
+        key:
+          type: string
+        output_path:
+          type: string
+        summary_artifact:
+          type: object
+          additionalProperties: true
+    bucket:
+      type: string
+    key:
+      type: string
+examples:
+  - tool_id: 'tools.rfp.generateSummary'
+    tool_version: '1.0.0'
+    schema_version: '1.0.0'
+    artifact_refs:
+      - 'https://minio.local/presigned/pptx'
+      - 'https://minio.local/presigned/summary_json'
+    lineage_record_id: 'lineage_001'
+    metrics:
+      processing_status: 'success'
+      final_output_type: 'pptx'
+      source_counts:
+        chat_turns: 8
+        agent_outputs: 3
+        documents: 2
+      model_policy:
+        extract_model: 'groq/llama-3.3-70b-versatile'
+        synthesis_model: 'groq/llama-3.3-70b-versatile'
+        fallback_model: 'groq/llama-3.3-70b-versatile'
+      coverage_report:
+        used_sources: ['chat_history', 'agent_outputs', 'document_urls']
+        missing_sources: []
+        low_confidence_topics: []

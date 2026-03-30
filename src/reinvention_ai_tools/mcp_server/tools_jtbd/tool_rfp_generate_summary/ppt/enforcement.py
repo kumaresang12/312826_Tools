@@ -1,0 +1,287 @@
+from __future__ import annotations
+
+import logging
+import os
+import re
+from typing import Any, Callable
+
+
+EXEC_SUMMARY_REQUIRED_HEADERS = (
+    "Problem Statement",
+    "Client Challenges",
+    "Client Objectives",
+    "Proposed Solution",
+)
+
+
+_NUMERIC_BULLET_RE = re.compile(
+    r"^\s*(?P<label>.+?)\s*[:\-–—]\s*(?P<value>[-+]?\d+(?:\.\d+)?)(?:\s*(?P<unit>%|[A-Za-z]{1,10}))?\s*$"
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _env_truthy(value: str | None) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "y", "on"}
+
+
+def validate_exec_summary_structure(
+    ppt_payload: list[dict[str, Any]],
+    *,
+    strict: bool | None = None,
+) -> list[str]:
+    """Validate (and optionally enforce) Executive Summary subheaders.
+
+    Historically this was fail-fast. For development / inspection workflows we allow a
+    non-fatal mode (default) so a deck can still be rendered and the raw LLM output
+    inspected. When non-strict, we log + annotate speaker notes on the Executive Summary
+    slide instead of raising.
+    """
+    if strict is None:
+        # Default to non-strict to avoid blocking output inspection.
+        # Set PPT_STRICT_EXEC_SUMMARY_HEADERS=true to restore fail-fast behavior.
+        strict = _env_truthy(os.getenv("PPT_STRICT_EXEC_SUMMARY_HEADERS", "false"))
+
+    exec_slide = None
+    for s in ppt_payload:
+        if not isinstance(s, dict):
+            continue
+        header = str(s.get("header") or "")
+        if "executive summary" in header.lower():
+            exec_slide = s
+            break
+    if not exec_slide:
+        return
+
+    candidate_lines: list[str] = []
+    if str(exec_slide.get("type") or "").strip().lower() == "two_column":
+        cols = exec_slide.get("columns") or []
+        if isinstance(cols, list):
+            for c in cols:
+                if isinstance(c, dict):
+                    candidate_lines.extend([str(x) for x in (c.get("bullets") or []) if str(x).strip()])
+    else:
+        candidate_lines = [str(x) for x in (exec_slide.get("bullets") or []) if str(x).strip()]
+
+    missing = []
+    hay = "\n".join(candidate_lines)
+    for h in EXEC_SUMMARY_REQUIRED_HEADERS:
+        if h.lower() not in hay.lower():
+            missing.append(h)
+    if missing:
+        msg = f"Executive Summary missing required subheaders: {', '.join(missing)}"
+        logger.warning(
+            "ppt_exec_summary_missing_required_subheaders",
+            extra={"missing": missing},
+        )
+
+        # Make it visible in the generated output without failing the tool.
+        note = f"[validation_warning] {msg}"
+        existing_notes = str(exec_slide.get("speaker_notes") or "").strip()
+        if note not in existing_notes:
+            exec_slide["speaker_notes"] = (existing_notes + ("\n\n" if existing_notes else "") + note).strip()
+
+        if strict:
+            raise ValueError(msg)
+
+    return missing
+
+
+def enforce_bullet_wordcount_with_speaker_notes(
+    slide: dict[str, Any],
+    *,
+    min_words: int = 30,
+    speaker_notes_max_len: int = 1200,
+) -> None:
+    """If bullets are too short, annotate and push expansion request into speaker notes.
+
+    This is a deterministic guardrail (does not generate text), so we don't silently ship
+    non-compliant bullets.
+    """
+
+    header_lc = str(slide.get("header") or "").strip().lower()
+    # TOC/agenda slides must remain concise headings, not long explanatory bullets.
+    if "table of contents" in header_lc or header_lc in {"contents", "agenda"}:
+        return
+
+    def wc(text: str) -> int:
+        return len([w for w in str(text or "").strip().split() if w])
+
+    def handle_list(bullets: list[str]) -> list[str]:
+        notes_added: list[str] = []
+        out: list[str] = []
+        for b in bullets:
+            b_clean = str(b or "").strip()
+            if not b_clean:
+                continue
+            if wc(b_clean) < min_words:
+                notes_added.append(f"[Expanded explanation required]: {b_clean}")
+                out.append(b_clean if b_clean.endswith((".", "!", "?")) else (b_clean + "."))
+            else:
+                out.append(b_clean)
+        if notes_added:
+            existing = str(slide.get("speaker_notes") or "").strip()
+            merged = (existing + ("\n\n" if existing else "") + "\n".join(notes_added)).strip()
+            slide["speaker_notes"] = merged[:speaker_notes_max_len]
+        return out
+
+    st = str(slide.get("type") or "").strip().lower()
+    if st == "two_column":
+        cols = slide.get("columns") or []
+        if isinstance(cols, list):
+            for c in cols:
+                if isinstance(c, dict) and isinstance(c.get("bullets"), list):
+                    c["bullets"] = handle_list([str(x) for x in c.get("bullets") or []])
+    elif st in ("bullet_standard", "closing"):
+        if isinstance(slide.get("bullets"), list):
+            slide["bullets"] = handle_list([str(x) for x in slide.get("bullets") or []])
+    elif st == "smartart":
+        if isinstance(slide.get("items"), list):
+            slide["items"] = handle_list([str(x) for x in slide.get("items") or []])
+
+
+def chart_from_numeric_bullets(
+    bullets: list[str],
+    *,
+    sanitize_text: Callable[[Any], str],
+    parse_numeric: Callable[[Any], float | None],
+) -> dict[str, Any] | None:
+    """Conservative chart promotion: parse bullets like 'Category: 12' into a bar chart."""
+    points: list[tuple[str, float]] = []
+    for b in bullets:
+        m = _NUMERIC_BULLET_RE.match(str(b or ""))
+        if not m:
+            continue
+        label = sanitize_text(m.group("label") or "")
+        val = parse_numeric(m.group("value"))
+        if label and val is not None:
+            points.append((label, float(val)))
+    if len(points) < 3:
+        return None
+    points = points[:10]
+    categories = [p[0] for p in points]
+    values = [p[1] for p in points]
+    return {
+        "categories": categories,
+        "series": [{"name": "Value", "values": values}],
+        "x_axis_label": "Category",
+        "y_axis_label": "Value",
+        "x_axis_unit": "",
+        "y_axis_unit": "",
+    }
+
+
+def promote_chart_slides(
+    ppt_payload: list[dict[str, Any]],
+    *,
+    coerce_list: Callable[[Any], list],
+    sanitize_text: Callable[[Any], str],
+    parse_numeric: Callable[[Any], float | None],
+) -> list[dict[str, Any]]:
+    """Promote numeric bullet slides into chart slides when parsing is reliable."""
+    out: list[dict[str, Any]] = []
+    for s in ppt_payload:
+        if not isinstance(s, dict):
+            continue
+        st = str(s.get("type") or "").strip().lower()
+        if st == "bullet_standard":
+            bullets = [str(x) for x in coerce_list(s.get("bullets"))]
+            chart_data = chart_from_numeric_bullets(bullets, sanitize_text=sanitize_text, parse_numeric=parse_numeric)
+            if chart_data and not s.get("chart_data"):
+                promoted = dict(s)
+                promoted["type"] = "chart"
+                promoted["chart_type"] = "bar"
+                promoted["chart_data"] = chart_data
+                promoted["bullets"] = bullets[:2]
+                out.append(promoted)
+                continue
+        out.append(s)
+    return out
+
+
+def enforce_partitions(
+    ppt_payload: list[dict[str, Any]],
+    *,
+    start_after_payload_index: int = 1,
+    sanitize_header: Callable[[Any], str],
+) -> list[dict[str, Any]]:
+    """Ensure each content slide is preceded by a partition slide (deterministic exec flow guard)."""
+    enforced: list[dict[str, Any]] = []
+    for idx, s in enumerate(ppt_payload):
+        if not isinstance(s, dict):
+            continue
+        st = str(s.get("type") or "").strip().lower()
+        is_content = st not in ("partition", "closing")
+        if idx >= start_after_payload_index and is_content:
+            prev = enforced[-1] if enforced else None
+            prev_type = str(prev.get("type") or "").strip().lower() if isinstance(prev, dict) else ""
+            if prev_type != "partition":
+                header = sanitize_header(s.get("header") or "Section")
+                enforced.append(
+                    {
+                        "type": "partition",
+                        "header": header,
+                        "purpose": f"Section introduction for {header}",
+                        "speaker_notes": "",
+                        "source_quotes": [],
+                        "slide_id": f"SEC_{str(s.get('slide_id') or idx)}",
+                    }
+                )
+        enforced.append(s)
+    return enforced
+
+
+def apply_deck_enforcements(
+    ppt_payload: list[dict[str, Any]],
+    *,
+    coerce_list: Callable[[Any], list],
+    sanitize_text: Callable[[Any], str],
+    sanitize_header: Callable[[Any], str],
+    parse_numeric: Callable[[Any], float | None],
+    partition_start_after_payload_index: int = 2,
+    bullet_min_words: int = 30,
+) -> list[dict[str, Any]]:
+    """Pre-render enforcement layer: deterministic fixes + (optional) fail-fast guards."""
+    payload = [s for s in ppt_payload if isinstance(s, dict)]
+    for s in payload:
+        header_lc = str(s.get("header") or "").strip().lower()
+        st = str(s.get("type") or "").strip().lower()
+        if "executive summary" not in header_lc:
+            continue
+        if st in {"two_column", "table"}:
+            merged: list[str] = []
+            cols = s.get("columns") or []
+            if isinstance(cols, list):
+                for c in cols[:6]:
+                    if isinstance(c, dict):
+                        merged.extend(str(x) for x in (c.get("bullets") or [])[:10] if str(x).strip())
+            rows = s.get("rows") or []
+            if isinstance(rows, list):
+                for row in rows[:8]:
+                    if isinstance(row, list):
+                        merged.append(" | ".join(str(x) for x in row[:6]))
+                    elif row:
+                        merged.append(str(row))
+            bullets_existing = s.get("bullets") if isinstance(s.get("bullets"), list) else []
+            merged.extend(str(x) for x in bullets_existing if str(x).strip())
+            s["type"] = "bullet_standard"
+            s["bullets"] = merged or ["Executive summary content."]
+            s.pop("columns", None)
+            s.pop("headers", None)
+            s.pop("rows", None)
+    validate_exec_summary_structure(payload)
+    payload = promote_chart_slides(
+        payload,
+        coerce_list=coerce_list,
+        sanitize_text=sanitize_text,
+        parse_numeric=parse_numeric,
+    )
+    payload = enforce_partitions(
+        payload,
+        start_after_payload_index=partition_start_after_payload_index,
+        sanitize_header=sanitize_header,
+    )
+    for s in payload:
+        enforce_bullet_wordcount_with_speaker_notes(s, min_words=bullet_min_words)
+    return payload
+

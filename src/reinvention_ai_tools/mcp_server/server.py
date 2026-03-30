@@ -1,0 +1,285 @@
+"""FastMCP server for tool registry and execution."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastmcp import FastMCP
+from starlette.middleware import Middleware
+from starlette.responses import Response
+
+from .registry.tool import Tool, validate_tool_id
+from .registry.tool_registry import get_registry, register_tools
+from .tools import ExecutionContext, ToolBase, ToolResult
+from .services.idempotency import IdempotencyChecker
+
+__version__ = "0.1.0"
+
+# Logger used by MCP SDK streamable HTTP; we filter noisy ClosedResourceError after client disconnect
+_MCP_STREAMABLE_HTTP_LOGGER = "mcp.server.streamable_http"
+
+
+class _SuppressClosedResourceErrorFilter(logging.Filter):
+    """Suppress 'Error in message router' + ClosedResourceError from MCP SDK.
+
+    After a successful tool run the client often closes the stream; the server
+    then sees anyio.ClosedResourceError. This is expected and not a real failure.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name != _MCP_STREAMABLE_HTTP_LOGGER:
+            return True
+        msg = record.getMessage()
+        if "Error in message router" not in msg:
+            return True
+        # exc_text is set when the handler formats; exc_info is set at log call time
+        if record.exc_text and "ClosedResourceError" in record.exc_text:
+            return False
+        if record.exc_info:
+            exc_type = record.exc_info[0]
+            if exc_type is not None and "ClosedResourceError" in (exc_type.__name__ or ""):
+                return False
+        if "ClosedResourceError" in msg:
+            return False
+        return True
+
+
+# Inspector browser URL mode compatibility:
+# keep server MCP-protocol-only while normalizing headers/CORS for GET/OPTIONS on /mcp.
+_CORS_HEADERS = [
+    (b"allow", b"GET, POST, DELETE, OPTIONS"),
+    (b"access-control-allow-origin", b"*"),
+    (b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS"),
+    (b"access-control-allow-headers", b"Content-Type, Accept, mcp-session-id, mcp-protocol-version"),
+    (b"access-control-max-age", b"86400"),
+]
+_CORS_RESPONSE_HEADERS = [
+    (b"access-control-allow-origin", b"*"),
+    (b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS"),
+    (b"access-control-allow-headers", b"Content-Type, Accept, mcp-session-id, mcp-protocol-version"),
+]
+
+
+class _MCPInspectorBrowserMiddleware:
+    """Allow MCP Inspector browser URL mode without adding non-MCP routes."""
+
+    def __init__(self, app: Any, mcp_path: str = "/mcp", **kwargs: Any) -> None:
+        self.app = app
+        self._mcp_path = mcp_path
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+        if path == self._mcp_path and method == "OPTIONS":
+            response = Response(status_code=200, headers=dict((k.decode(), v.decode()) for k, v in _CORS_HEADERS))
+            await response(scope, receive, send)
+            return
+
+        if path == self._mcp_path and method == "GET":
+            headers = list(scope.get("headers", []))
+            has_sse = any(k.lower() == b"accept" and b"text/event-stream" in v.lower() for k, v in headers)
+            if not has_sse:
+                new_headers = [(k, v) for k, v in headers if k.lower() != b"accept"]
+                new_headers.append((b"accept", b"application/json, text/event-stream"))
+                scope = {**scope, "headers": new_headers}
+
+        async def send_with_cors(message: dict) -> None:
+            if path == self._mcp_path and message.get("type") == "http.response.start":
+                headers = list(message.get("headers", []))
+                seen = {h[0].lower() for h in headers}
+                for k, v in _CORS_RESPONSE_HEADERS:
+                    if k not in seen:
+                        headers.append((k, v))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_cors)
+
+
+# Initialize registry (tools are registered lazily before server run)
+registry = get_registry()
+
+# Initialize FastMCP server
+mcp_app = FastMCP(
+    name="reinvention-ai-tools",
+    instructions="MCP server for tool registry and execution.",
+    version=__version__,
+)
+
+
+def _build_tool_meta(tool: Tool) -> dict[str, Any]:
+    meta: dict[str, Any] = {
+        "tool_id": tool.name,
+        "uri": f"tools://{tool.name}",
+        "schema_name": tool.schema.name,
+    }
+    if tool.version:
+        meta["version"] = tool.version
+    if tool.schema_version:
+        meta["schema_version"] = tool.schema_version
+    return meta
+
+
+def _register_registry_tools() -> None:
+    """Register tools from the registry with FastMCP, with idempotency wrapper."""
+    import functools
+    import logging
+    
+    _logger = logging.getLogger(__name__)
+    
+    for tool in registry.list():
+        original_fn = tool.function
+        tool_name = tool.name
+        
+        @functools.wraps(original_fn)
+        async def _idempotent_wrapper(*args, _original_fn=original_fn, _tool_name=tool_name, **kwargs):
+            arguments = dict(kwargs)
+            if args:
+                arguments["__positional_args__"] = args
+            
+            checker = IdempotencyChecker(_tool_name, arguments)
+            cached = await checker.get_cached()
+            if cached is not None:
+                _logger.info(f"MCP idempotency hit for tool '{_tool_name}'")
+                return cached.get("result")
+            
+            result = await _original_fn(*args, **kwargs)
+            
+            result_to_cache = result
+            if hasattr(result, "model_dump"):
+                result_to_cache = result.model_dump()
+            elif hasattr(result, "dict"):
+                result_to_cache = result.dict()
+            
+            await checker.cache({"result": result_to_cache, "tool_name": _tool_name})
+            return result
+        
+        # FastMCP's tool() decorator registers the tool with the server.
+        mcp_app.tool(
+            name=tool.name,
+            description=tool.description,
+            tags=set(tool.tags) if tool.tags else None,
+            meta=_build_tool_meta(tool),
+        )(_idempotent_wrapper)
+
+_mcp_tools_bound = False
+
+
+def _ensure_tools_registered_and_bound() -> None:
+    """Ensure registry is populated and FastMCP has all tools bound exactly once."""
+    global _mcp_tools_bound
+    if _mcp_tools_bound:
+        return
+    # Populate registry (idempotent inside tool_registry module)
+    register_tools()
+    # Bind registry tools into the FastMCP app (idempotent here)
+    _register_registry_tools()
+    _mcp_tools_bound = True
+
+
+def register_standard_tool(tool_instance: ToolBase) -> None:
+    """Register a ToolBase implementation using the standard context schema, with idempotency."""
+    import logging
+    
+    _logger = logging.getLogger(__name__)
+    validate_tool_id(tool_instance.NAMESPACE)
+    if getattr(tool_instance, "artifact_persister", None) is None:
+        try:
+            from .services.artifact_persister import get_artifact_persister
+            persister = get_artifact_persister()
+            if persister is not None:
+                tool_instance.artifact_persister = persister
+        except Exception:
+            pass
+    tool_name = tool_instance.NAMESPACE
+
+    async def _entry(ctx: ExecutionContext) -> ToolResult:
+        arguments = {}
+        if hasattr(ctx, "model_dump"):
+            arguments = ctx.model_dump()
+        elif hasattr(ctx, "dict"):
+            arguments = ctx.dict()
+        elif hasattr(ctx, "__dict__"):
+            arguments = ctx.__dict__
+        
+        checker = IdempotencyChecker(tool_name, arguments)
+        cached = await checker.get_cached()
+        if cached is not None:
+            _logger.info(f"MCP idempotency hit for standard tool '{tool_name}'")
+            cached_result = cached.get("result")
+            if isinstance(cached_result, dict):
+                return ToolResult(**cached_result)
+            return cached_result
+        
+        result = await tool_instance.execute(ctx)
+        
+        result_to_cache = result
+        if hasattr(result, "model_dump"):
+            result_to_cache = result.model_dump()
+        elif hasattr(result, "dict"):
+            result_to_cache = result.dict()
+        
+        await checker.cache({"result": result_to_cache, "tool_name": tool_name})
+        return result
+
+    # FastMCP's tool() decorator registers the tool with the server.
+    mcp_app.tool(
+        name=tool_instance.NAMESPACE,
+        description=tool_instance.__doc__ or "",
+        meta={
+            "tool_id": tool_instance.NAMESPACE,
+            "uri": f"tools://{tool_instance.NAMESPACE}",
+            "version": tool_instance.VERSION,
+            "schema_version": tool_instance.SCHEMA_VERSION,
+        },
+    )(_entry)
+
+
+def run_server(
+    transport: str = "streamable-http",
+    host: str | None = None,
+    port: int | None = None,
+    path: str = "/mcp",
+) -> None:
+    """Run the MCP server with the given transport.
+
+    Transports:
+    - stdio: For MCP Inspector (and Claude Desktop) subprocess mode. Reads
+      JSON-RPC from stdin, writes to stdout. No host/port.
+    - streamable-http (or http): HTTP server. MCP protocol is at path (default /mcp).
+      Connect with MCP Inspector using URL: http://<host>:<port>/mcp
+    """
+    # Suppress noisy "Error in message router" + ClosedResourceError from MCP SDK
+    # (client closes stream after successful tool run)
+    _mcp_logger = logging.getLogger(_MCP_STREAMABLE_HTTP_LOGGER)
+    if not any(isinstance(f, _SuppressClosedResourceErrorFilter) for f in _mcp_logger.filters):
+        _mcp_logger.addFilter(_SuppressClosedResourceErrorFilter())
+
+    # Tool registration / binding must happen before the server starts accepting connections
+    _ensure_tools_registered_and_bound()
+
+    if transport in ("streamable-http", "http"):
+        kwargs: dict[str, Any] = {
+            "path": path,
+            "json_response": True,
+            "stateless_http": True,
+            "middleware": [Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path)],
+        }
+        if host:
+            kwargs["host"] = host
+        if port:
+            kwargs["port"] = port
+        # Use "http" - FastMCP's modern name for streamable-http; both work
+        mcp_app.run(transport="http", **kwargs)
+    elif transport == "stdio":
+        # Stdio: no host/port; Inspector runs this as a subprocess and talks over stdin/stdout
+        mcp_app.run(transport="stdio")
+    else:
+        raise ValueError(
+            "Unsupported transport. Use 'stdio' or 'streamable-http' (or 'http')."
+        )
