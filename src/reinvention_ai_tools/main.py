@@ -2,6 +2,8 @@
 FastAPI application entry point
 """
 
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from reinvention_ai_tools.backend.api_endpoints import artifacts, lineage, admin, events
@@ -29,6 +31,7 @@ app = FastAPI(
     description="Multi-tenant MCP Tool Execution Platform",
     docs_url="/docs",
     redoc_url="/redoc",
+    root_path=os.getenv("ROOT_PATH", ""),
 )
 
 # CORS middleware

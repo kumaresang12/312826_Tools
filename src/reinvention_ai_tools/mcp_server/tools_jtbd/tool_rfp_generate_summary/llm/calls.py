@@ -7,8 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-import litellm
-from litellm import acompletion
+from reinvention_ai_tools.mcp_server.tools_jtbd.llm_http_client import async_chat_completion as acompletion
 
 
 # Sensitive keys that should never be logged in clear text
@@ -39,11 +38,7 @@ def redact_sensitive_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ensure_litellm_debug_file_handler(litellm_debug_path: Path) -> None:
-    """Turn on LiteLLM debug + attach file handler (idempotent)."""
-    try:
-        litellm._turn_on_debug()
-    except Exception:
-        return
+    """Attach a file handler to LiteLLM loggers (idempotent). No-op when litellm is not installed."""
     handler = logging.FileHandler(litellm_debug_path, mode="a", encoding="utf-8")
     handler.setLevel(logging.DEBUG)
     handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
@@ -159,10 +154,11 @@ async def extract_claims_with_llm(
     evidence: dict[str, Any],
     temperature: float,
     api_base: str = "",
+    api_version: str = "",
     litellm_model: Callable[[str, str, str | None], str],
     litellm_provider_from_model: Callable[[str], str],
     clean_evidence_text: Callable[[str], str],
-    sanitize_vocabulary: Callable[[str], str],
+    derisk_vocabulary_for_azure: Callable[[str], str],
     sanitize_for_content_policy: Callable[[str, int], str],
     safe_json_dumps: Callable[[Any], str],
     strip_conversation_prefix: Callable[[str], str],
@@ -178,11 +174,11 @@ async def extract_claims_with_llm(
     raw_text = str(evidence.get("raw_text", ""))
     cleaned_text = clean_evidence_text(raw_text)
     base_text = (cleaned_text or raw_text).strip()
-    base_text = sanitize_vocabulary(base_text)
+    base_text = derisk_vocabulary_for_azure(base_text)
     snippet_full = sanitize_for_content_policy(base_text, 8000)
     snippet = (snippet_full or base_text)[:12000]
     payload_raw = safe_json_dumps(evidence.get("structured_data", {}))
-    payload_derisked = sanitize_vocabulary(payload_raw)
+    payload_derisked = derisk_vocabulary_for_azure(payload_raw)
     payload_sanitized = sanitize_for_content_policy(payload_derisked, 3500)
     payload = (payload_sanitized or payload_derisked)[:4000]
 
@@ -210,6 +206,8 @@ async def extract_claims_with_llm(
         completion_kwargs["custom_llm_provider"] = provider
     if api_base:
         completion_kwargs["api_base"] = api_base
+    if api_version:
+        completion_kwargs["api_version"] = api_version
 
     try:
         response = await acompletion(**completion_kwargs)
@@ -282,6 +280,7 @@ async def generate_structured_summary_with_llm(
     temperature: float,
     max_tokens: int,
     api_base: str = "",
+    api_version: str = "",
     litellm_model: Callable[[str, str, str | None], str],
     litellm_provider_from_model: Callable[[str], str],
     sanitize_for_content_policy: Callable[[str, int], str],
@@ -352,6 +351,8 @@ Process the data above and generate the markdown report accordingly."""
             completion_kwargs["custom_llm_provider"] = provider
         if api_base:
             completion_kwargs["api_base"] = api_base
+        if api_version:
+            completion_kwargs["api_version"] = api_version
         response = await acompletion(**completion_kwargs)
         return str(response.choices[0].message.content or "").strip()
 
@@ -385,6 +386,7 @@ async def run_excel_analysis_llm(
     api_key: str,
     temperature: float,
     api_base: str,
+    api_version: str,
     litellm_model: Callable[[str, str, str | None], str],
     litellm_provider_from_model: Callable[[str], str],
     logger,
@@ -412,6 +414,8 @@ async def run_excel_analysis_llm(
             completion_kwargs["custom_llm_provider"] = provider
         if api_base:
             completion_kwargs["api_base"] = api_base
+        if api_version:
+            completion_kwargs["api_version"] = api_version
         response = await acompletion(**completion_kwargs)
         content = str(response.choices[0].message.content or "").strip()
         return content if content else ""
@@ -431,6 +435,7 @@ async def generate_proposal_deck_blueprint_llm(
     temperature: float,
     max_tokens: int,
     api_base: str,
+    api_version: str,
     proposal_deck_blueprint_system: str,
     blueprint_merge_system: str,
     chunk_text_for_llm: Callable[[str, int, int], list[str]],
@@ -464,6 +469,8 @@ async def generate_proposal_deck_blueprint_llm(
             kwargs["custom_llm_provider"] = provider
         if api_base:
             kwargs["api_base"] = api_base
+        if api_version:
+            kwargs["api_version"] = api_version
         response = await acompletion(**kwargs)
         content = str(response.choices[0].message.content or "").strip()
         log_final_llm_call(

@@ -20,10 +20,6 @@ pdfplumber
 pandas
 openpyxl
 xlrd
-litellm
 groq
 openai
 anthropic
-PyJWT
-requests
-cryptography

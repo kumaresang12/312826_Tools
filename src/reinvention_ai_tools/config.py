@@ -58,16 +58,6 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ALLOWED_ORIGINS: List[str] = ["*"]
 
-    # Keycloak / Auth
-    KEYCLOAK_URL: str = "https://reinventionai-sandbox.accenture.com/keycloak"
-    REALM: str = "eng-sandbox1"
-    KEYCLOAK_CLIENT_ID: str = "tools-backend-core"
-    KEYCLOAK_CLIENT_SECRET: str = ""
-    EXPECTED_AUDIENCE: str = "tools-backend-core"
-    KEYCLOAK_JWKS_URL: str = ""
-    VERIFY_TOKEN_SIGNATURE: bool = False
-    MCP_AUTH_ENABLED: bool = False  # Set to False to disable JWT auth for MCP server
-
     # Export Settings
     EXPORT_RETENTION_DAYS: int = 90
     MAX_EXPORT_SIZE_MB: int = 100
@@ -83,11 +73,14 @@ class Settings(BaseSettings):
     MINIO_PUBLIC_ENDPOINT: str = "127.0.0.1:9001"
  
 
-    # LLM configuration (LiteLLM proxy)
+    # LLM Model configuration (LiteLLM proxy)
     LLM_API_KEY: str = ""
     LLM_MODEL: str = ""
-    LLM_API_BASE: str = ""  # LiteLLM proxy URL
-    LLM_TEMPERATURE: str = "0.2"  # default temperature; overridable per request
+    
+    LLM_API_BASE: str = ""
+    LLM_API_VERSION: str = ""
+    LLM_DEPLOYMENT: str = ""  # deployment name; if empty, LLM_MODEL is used for Azure
+    LLM_TEMPERATURE: str = "0.2"  # default temperature for LLM (e.g. GPT-5); overridable per request
 
     # Residency
     SUPPORTED_REGIONS: List[str] = ["us-east-1", "eu-west-1"]

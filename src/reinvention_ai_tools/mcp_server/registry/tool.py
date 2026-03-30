@@ -38,7 +38,6 @@ class Tool:
         """Allow calling a Tool instance like its wrapped function."""
         return await self.execute(**kwargs)
 
-
 def tool(
     name: str | None = None,
     description: str | None = None,

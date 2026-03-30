@@ -13,13 +13,6 @@ from .registry.tool import Tool, validate_tool_id
 from .registry.tool_registry import get_registry, register_tools
 from .tools import ExecutionContext, ToolBase, ToolResult
 from .services.idempotency import IdempotencyChecker
-from .services.auth import (
-    AuthenticationError,
-    authenticate_request,
-    get_auth_user,
-    is_auth_enabled,
-    set_auth_context,
-)
 
 __version__ = "0.1.0"
 
@@ -58,69 +51,14 @@ _CORS_HEADERS = [
     (b"allow", b"GET, POST, DELETE, OPTIONS"),
     (b"access-control-allow-origin", b"*"),
     (b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS"),
-    (b"access-control-allow-headers", b"Content-Type, Accept, Authorization, mcp-session-id, mcp-protocol-version"),
+    (b"access-control-allow-headers", b"Content-Type, Accept, mcp-session-id, mcp-protocol-version"),
     (b"access-control-max-age", b"86400"),
 ]
 _CORS_RESPONSE_HEADERS = [
     (b"access-control-allow-origin", b"*"),
     (b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS"),
-    (b"access-control-allow-headers", b"Content-Type, Accept, Authorization, mcp-session-id, mcp-protocol-version"),
+    (b"access-control-allow-headers", b"Content-Type, Accept, mcp-session-id, mcp-protocol-version"),
 ]
-
-
-class _KeycloakAuthMiddleware:
-    """ASGI middleware that extracts the Authorization header and populates auth context.
-
-    Runs BEFORE the MCP handler so that tool wrappers can access the
-    authenticated user via ``get_auth_user()``.
-    """
-
-    def __init__(self, app: Any, mcp_path: str = "/mcp", **kwargs: Any) -> None:
-        self.app = app
-        self._mcp_path = mcp_path
-
-    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
-        if scope.get("type") != "http":
-            await self.app(scope, receive, send)
-            return
-
-        path = scope.get("path", "")
-        method = scope.get("method", "")
-
-        # Skip auth for OPTIONS (CORS preflight)
-        if method == "OPTIONS":
-            await self.app(scope, receive, send)
-            return
-
-        # Only enforce auth on the MCP endpoint
-        if path == self._mcp_path:
-            headers = dict(scope.get("headers", []))
-            auth_value = headers.get(b"authorization", b"").decode()
-            try:
-                payload = authenticate_request(
-                    auth_value or None,
-                    required_roles=["tools_executor", "tools_admin"],
-                )
-                # Extract raw token for downstream OBO exchange
-                raw_token = ""
-                if is_auth_enabled() and auth_value:
-                    parts = auth_value.split(" ", 1)
-                    if len(parts) == 2 and parts[0].lower() == "bearer":
-                        raw_token = parts[1]                
-                set_auth_context(payload, raw_token)
-            except AuthenticationError as exc:
-                # If auth is disabled, this won't be reached (authenticate_request returns placeholder)
-                import json as _json
-                body = _json.dumps(exc.to_dict()).encode()
-                response = Response(
-                    content=body,
-                    status_code=exc.status_code,
-                    media_type="application/json",
-                )
-                await response(scope, receive, send)
-                return
-
-        await self.app(scope, receive, send)
 
 
 class _MCPInspectorBrowserMiddleware:
@@ -188,7 +126,7 @@ def _build_tool_meta(tool: Tool) -> dict[str, Any]:
 
 
 def _register_registry_tools() -> None:
-    """Register tools from the registry with FastMCP, with auth + idempotency wrapper."""
+    """Register tools from the registry with FastMCP, with idempotency wrapper."""
     import functools
     import logging
     
@@ -200,13 +138,6 @@ def _register_registry_tools() -> None:
         
         @functools.wraps(original_fn)
         async def _idempotent_wrapper(*args, _original_fn=original_fn, _tool_name=tool_name, **kwargs):
-            # ── Auth gate (runs BEFORE idempotency) ──────────────
-            auth_user = get_auth_user()
-            if auth_user is None and is_auth_enabled():
-                raise AuthenticationError(
-                    401, "unauthorized", "Missing or invalid Authorization header"
-                )
-
             arguments = dict(kwargs)
             if args:
                 arguments["__positional_args__"] = args
@@ -268,13 +199,6 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
     tool_name = tool_instance.NAMESPACE
 
     async def _entry(ctx: ExecutionContext) -> ToolResult:
-        # ── Auth gate (runs BEFORE idempotency) ──────────────
-        auth_user = get_auth_user()
-        if auth_user is None and is_auth_enabled():
-            raise AuthenticationError(
-                401, "unauthorized", "Missing or invalid Authorization header"
-            )
-
         arguments = {}
         if hasattr(ctx, "model_dump"):
             arguments = ctx.model_dump()
@@ -344,10 +268,7 @@ def run_server(
             "path": path,
             "json_response": True,
             "stateless_http": True,
-            "middleware": [
-                Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),
-                Middleware(_KeycloakAuthMiddleware, mcp_path=path),
-            ],
+            "middleware": [Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path)],
         }
         if host:
             kwargs["host"] = host

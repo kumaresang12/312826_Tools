@@ -12,7 +12,6 @@ import structlog
 from ..registry.types import ToolCall, ToolResult
 from ..tools import ExecutionContext
 from ..services.idempotency import IdempotencyChecker
-from ..services.auth import get_auth_user, is_auth_enabled
 
 if TYPE_CHECKING:
     from ..registry.tool_registry import ToolRegistry
@@ -74,17 +73,6 @@ class ToolExecutor:
             ToolResult containing the execution result
         """
         start_time = datetime.utcnow()
-
-        auth_user = get_auth_user()
-        if auth_user is None and is_auth_enabled():
-            return ToolResult(
-                call_id=call.id,
-                tool_name=call.name,
-                success=False,
-                result=None,
-                error="Missing or invalid Authorization header",
-                duration_ms=0,
-            )
       
         idempotency_checker = None
         if self._enable_idempotency and not skip_idempotency:
