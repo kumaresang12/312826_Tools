@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tools-api
+  namespace: tools
+  labels:
+    app.kubernetes.io/name: tools-api
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: tools
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tools-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tools-api
+        app.kubernetes.io/component: api
+        app.kubernetes.io/part-of: tools
+    spec:
+      serviceAccountName: tools-sa
+      containers:
+        - name: tools-api
+          image: reinvention-ai/tools-api:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: tools-config
+            - secretRef:
+                name: tools-secrets
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: '250m'
+              memory: '512Mi'
+            limits:
+              cpu: '1000m'
+              memory: '1Gi'

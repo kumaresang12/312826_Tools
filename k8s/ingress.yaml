@@ -1,0 +1,74 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tools
+  namespace: tools
+  labels:
+    app.kubernetes.io/name: tools
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: tools
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /$2
+    nginx.ingress.kubernetes.io/use-regex: 'true'
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/proxy-body-size: '50m'
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '120'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '120'
+    nginx.ingress.kubernetes.io/proxy-buffering: 'off'
+    nginx.ingress.kubernetes.io/proxy-http-version: '1.1'
+    # Rate limiting
+    nginx.ingress.kubernetes.io/limit-rps: '100'
+    nginx.ingress.kubernetes.io/limit-connections: '50'
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          # Tools API
+          - path: /riai/tools(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: tools-api
+                port:
+                  number: 8000
+          # MCP Server
+          - path: /riai/tools-mcp(/|$)(.*)
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: tools-mcp-server
+                port:
+                  number: 8025
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tools-root-redirect
+  namespace: tools
+  labels:
+    app.kubernetes.io/name: tools
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: tools
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: 'true'
+    nginx.ingress.kubernetes.io/permanent-redirect: /riai/tools/health
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /riai/tools
+            pathType: Exact
+            backend:
+              service:
+                name: tools-api
+                port:
+                  number: 8000
+          - path: /riai/tools/
+            pathType: Exact
+            backend:
+              service:
+                name: tools-api
+                port:
+                  number: 8000

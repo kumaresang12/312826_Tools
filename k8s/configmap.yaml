@@ -1,0 +1,80 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tools-config
+  namespace: tools
+  labels:
+    app.kubernetes.io/part-of: tools
+data:
+  # ==========================================================================
+  # Application
+  # ==========================================================================
+  APP_HOST: '0.0.0.0'
+  APP_PORT: '8000'
+  MCP_PORT: '8025'
+  LOG_LEVEL: 'INFO'
+  ENVIRONMENT: 'prod'
+
+  # ==========================================================================
+  # Database (static config, host substituted from SSM)
+  # SSM path: /riai/aurora/cluster_endpoint
+  # ==========================================================================
+  DB_PORT: '5432'
+  DB_SSLMODE: 'require'
+  DB_HOST: '${DB_HOST}'
+  DB_NAME: '${DB_NAME}'
+
+  # ==========================================================================
+  # Redis - host substituted from SSM during deployment
+  # SSM path: /riai/redis/host
+  # ==========================================================================
+  REDIS_URL: 'redis://${REDIS_HOST}:6379/0'
+
+  # ==========================================================================
+  # MinIO - endpoint substituted from SSM during deployment
+  # SSM path: /riai/minio/endpoint
+  # ==========================================================================
+  MINIO_ENDPOINT: '${MINIO_ENDPOINT}'
+  MINIO_BUCKET_NAME: 'artifacts-us-east'
+  MINIO_BUCKET: 'artifacts-us-east'
+  MINIO_PRESIGN_EXPIRES: '43200'
+  MINIO_SECURE: 'true'
+  MINIO_PUBLIC_ENDPOINT: '${MINIO_ENDPOINT}'
+
+  # ==========================================================================
+  # MCP Server - internal service URL
+  # ==========================================================================
+  MCP_URL: 'http://tools-mcp-server.tools.svc.cluster.local:8025'
+  MCP_REGISTER_STANDARD_TOOLS_FROM_DB: 'true'
+
+  # ==========================================================================
+  # LLM Configuration (substituted from SSM during deployment)
+  # SSM paths:
+  #   - /riai/tools/llm/api_base
+  #   - /riai/tools/llm/api_version
+  #   - /riai/tools/llm/deployment
+  # ==========================================================================
+  LLM_API_BASE: '${DEFAULT_LITELLM_PROXY_URL}'
+  #LLM_API_KEY: '${LLM_API_KEY}'
+  #LLM_API_VERSION: '2024-12-01-preview'
+  #LLM_DEPLOYMENT: 'gpt-5.2-chat'
+  #LLM_TEMPERATURE: '1'
+  LLM_MODEL: 'gpt-5.1-chat'
+  ROOT_PATH: '/riai/tools'
+
+  # ==========================================================================
+  # Keycloak configuration (substituted from SSM during deployment)
+  # SSM paths:
+  #   - /riai/canvas/keycloak/url
+  #   - /riai/canvas/keycloak/realm
+  #   - /riai/canvas/keycloak/backend_client_id
+  # ==========================================================================
+  KEYCLOAK_URL: '${KEYCLOAK_URL}'
+  REALM: '${KEYCLOAK_REALM}'
+  KEYCLOAK_CLIENT_ID: '${KEYCLOAK_CLIENT_ID}'
+  KEYCLOAK_CLIENT_SECRET: '${KEYCLOAK_CLIENT_SECRET}'
+  EXPECTED_AUDIENCE: '${EXPECTED_AUDIENCE}'
+  KEYCLOAK_JWKS_URL: '${KEYCLOAK_JWKS_URL}'
+  VERIFY_TOKEN_SIGNATURE: 'false'
+  MCP_AUTH_ENABLED: 'false'
+  PPT_SHOW_INFERRED_IN_SLIDE_DECK: 'true'

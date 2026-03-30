@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: tools
+  labels:
+    app.kubernetes.io/part-of: tools
+spec:
+  type: ExternalName
+  externalName: redis.reinvention-infra.svc.cluster.local
