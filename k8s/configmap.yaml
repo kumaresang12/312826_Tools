@@ -70,7 +70,7 @@ data:
   #   - /riai/canvas/keycloak/backend_client_id
   # ==========================================================================
   KEYCLOAK_URL: '${KEYCLOAK_URL}'
-  REALM: '${KEYCLOAK_REALM}'
+  REALM: '${REALM}'
   KEYCLOAK_CLIENT_ID: '${KEYCLOAK_CLIENT_ID}'
   KEYCLOAK_CLIENT_SECRET: '${KEYCLOAK_CLIENT_SECRET}'
   EXPECTED_AUDIENCE: '${EXPECTED_AUDIENCE}'
