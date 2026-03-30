@@ -61,7 +61,7 @@ jobs:
       working-directory: "."
 
       # Target environment determines GitHub Environment + AWS account/region.
-      environment: ${{ inputs.environment || 'devops11' }}
+      environment: ${{ inputs.environment }}
 
       # Skip tests for now to keep pipeline focused on build/deploy.
       skip-tests: true
@@ -80,7 +80,7 @@ jobs:
       image-tag: ${{ github.sha }}
 
       # Kubernetes deployment config for API workload.
-      deploy: true
+      deploy: ${{ inputs.deploy }}
       k8s-namespace: "tools"
       k8s-manifests-path: k8s/
       k8s-deployment-name: tools-api
@@ -114,7 +114,7 @@ jobs:
         KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
 
       # Preview deployment without applying resources when true.
-      dry-run: false
+      dry-run: ${{ inputs.dry-run }}
 
   # ============================================
   # JOB: BUILD AND DEPLOY TOOLS MCP SERVER
@@ -132,7 +132,7 @@ jobs:
       working-directory: "."
 
       # Keep same target environment as API job for consistency.
-      environment: ${{ inputs.environment || 'devops11' }}
+      environment: ${{ inputs.environment }}
 
       # Skip tests for now to keep pipeline focused on build/deploy.
       skip-tests: true
@@ -151,7 +151,7 @@ jobs:
       image-tag: ${{ github.sha }}
 
       # Kubernetes deployment config for MCP workload.
-      deploy: true
+      deploy: ${{ inputs.deploy }}
       k8s-namespace: "tools"
       k8s-manifests-path: k8s/mcp
       k8s-deployment-name: tools-mcp-server
@@ -183,4 +183,4 @@ jobs:
         EXPECTED_AUDIENCE=/riai/canvas/keycloak/backend_client_id
         KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
       # Preview deployment without applying resources when true.
-      dry-run: false
+      dry-run: ${{ inputs.dry-run }}
