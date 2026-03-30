@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 import structlog
 from dotenv import load_dotenv
 import httpx
-from litellm import acompletion
+from reinvention_ai_tools.mcp_server.tools_jtbd.llm_http_client import async_chat_completion as acompletion
 
 from reinvention_ai_tools.mcp_server.schemas.schema_loader import load_schemas_from_folder
 from reinvention_ai_tools.mcp_server.tools.standard import ExecutionContext, ToolBase, ToolResult
@@ -24,7 +24,6 @@ from reinvention_ai_tools.storage.minio_client import get_object_bytes, upload_b
 
 # Load .env like other tools: cwd first, then repo root.
 load_dotenv()
-load_dotenv(Path(__file__).resolve().parents[4] / ".env")
 
 logger = structlog.get_logger(__name__)
 
@@ -483,7 +482,7 @@ def _llm_api_version() -> str:
 
 
 def _llm_deployment() -> str:
-    return str(os.getenv("LLM_DEPLOYMENT") or os.getenv("LLM_MODEL") or "").strip()
+    return str(os.getenv("LLM_MODEL") or os.getenv("LLM_DEPLOYMENT") or "").strip()
 
 
 def _llm_temperature_default() -> float:
