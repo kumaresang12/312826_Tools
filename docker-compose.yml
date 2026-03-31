@@ -102,13 +102,20 @@ services:
       - MINIO_SECURE=false
 
       - MCP_REGISTER_STANDARD_TOOLS_FROM_DB=true
-      - MCP_REGISTER_STANDARD_TOOLS_FROM_DB=true
       - LLM_API_BASE=${LLM_API_BASE}
       - LLM_API_KEY=${LLM_API_KEY}
       - LLM_MODEL=${LLM_MODEL}
-      - LLM_API_VERSION=2024-12-01-preview
-      - LLM_DEPLOYMENT=gpt-5.2-chat
       - LLM_TEMPERATURE=1
+
+      # ── Keycloak Auth ──
+      - KEYCLOAK_URL=https://reinventionai-sandbox.accenture.com/keycloak
+      - REALM=eng-sandbox1
+      - KEYCLOAK_CLIENT_ID=tools-backend-core
+      - KEYCLOAK_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET}
+      - EXPECTED_AUDIENCE=tools-backend-core
+      - KEYCLOAK_JWKS_URL=https://reinventionai-sandbox.accenture.com/keycloak/realms/eng-sandbox1/protocol/openid-connect/certs
+      - VERIFY_TOKEN_SIGNATURE=true
+      - MCP_AUTH_ENABLED=true
 
 volumes:
   postgres_data:

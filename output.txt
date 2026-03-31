@@ -1,0 +1,51 @@
+﻿python : Traceback (most 
+recent call last):
+At line:1 char:33
++ $env:PYTHONPATH += 
+";$PWD\src"; python -m 
+tools.main 2>&1 | Out-File  
+...
++                           
+      
+~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          
+    : NotSpecified: (Trace  
+  back (most recent call    
+ last)::String) [], Remo    
+teException
+    + FullyQualifiedErrorId 
+    : NativeCommandError
+ 
+  File "<frozen runpy>", 
+line 198, in 
+_run_module_as_main
+  File "<frozen runpy>", 
+line 88, in _run_code
+  File "D:\SkyHigh_Accenture
+\tools_source\src\tools\main
+.py", line 8, in <module>
+    from 
+tools.api_endpoints import 
+artifacts, lineage, admin, 
+mcp, events
+  File "D:\SkyHigh_Accenture
+\tools_source\src\tools\api_
+endpoints\__init__.py", 
+line 3, in <module>
+    from tools.api_endpoints
+.artifacts.artifacts import 
+router as artifacts
+  File "D:\SkyHigh_Accenture
+\tools_source\src\tools\api_
+endpoints\artifacts\artifact
+s.py", line 9, in <module>
+    from 
+tools.data_models.artifact 
+import (
+ImportError: cannot import 
+name 
+'ArtifactCreateRequest' 
+from 'tools.data_models.arti
+fact' (D:\SkyHigh_Accenture\
+tools_source\src\tools\data_
+models\artifact.py)

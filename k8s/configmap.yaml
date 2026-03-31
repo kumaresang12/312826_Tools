@@ -70,10 +70,11 @@ data:
   #   - /riai/canvas/keycloak/backend_client_id
   # ==========================================================================
   KEYCLOAK_URL: '${KEYCLOAK_URL}'
-  REALM: '${REALM}'
+  REALM: '${KEYCLOAK_REALM}'
   KEYCLOAK_CLIENT_ID: '${KEYCLOAK_CLIENT_ID}'
   KEYCLOAK_CLIENT_SECRET: '${KEYCLOAK_CLIENT_SECRET}'
   EXPECTED_AUDIENCE: '${EXPECTED_AUDIENCE}'
   KEYCLOAK_JWKS_URL: '${KEYCLOAK_JWKS_URL}'
   VERIFY_TOKEN_SIGNATURE: 'false'
   MCP_AUTH_ENABLED: 'false'
+  PPT_SHOW_INFERRED_IN_SLIDE_DECK: 'true'
