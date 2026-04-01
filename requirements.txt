@@ -35,7 +35,6 @@ openpyxl
 xlrd
 
 # LLM (llm/calls, correlated_summary, 3_analyze_excel)
-litellm
 openai
 
 # Optional: LLM provider SDKs (litellm can use these)
