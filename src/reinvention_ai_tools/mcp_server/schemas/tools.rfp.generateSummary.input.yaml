@@ -84,7 +84,8 @@ input_schema:
             max_tokens:
               type: integer
               minimum: 512
-              maximum: 8000
+              maximum: 32000
+              description: 'Max LLM output tokens for summary/blueprint calls. Max LLM output tokens for summary/blueprint calls.'
               default: 2500
         - anyOf:
             - required: ['chat_history']

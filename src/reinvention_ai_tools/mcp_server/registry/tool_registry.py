@@ -467,10 +467,8 @@ def register_tools() -> None:
         return
     _tools_registered = True
 
-    # Prefer DB as source-of-truth when enabled, then fall back to local implementations
-    # for a predictable minimum tool set.
+    # Prefer DB as source-of-truth for production tool registration.
     register_standard_tools_from_db_sync()
-
 
 
 async def register_tools_async() -> None:
@@ -482,4 +480,3 @@ async def register_tools_async() -> None:
 
     # Prefer DB as source-of-truth for production tool registration.
     await register_standard_tools_from_db_async()
-
