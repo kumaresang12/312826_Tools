@@ -23,7 +23,8 @@ data:
   DB_SSLMODE: 'require'
   DB_HOST: '${DB_HOST}'
   DB_NAME: '${DB_NAME}'
-
+  # ==========================================================================
+  BACKEND_API_URL: "${ENVIRONMENT_URL}/riai/tools"
   # ==========================================================================
   # Redis - host substituted from SSM during deployment
   # SSM path: /riai/redis/host
