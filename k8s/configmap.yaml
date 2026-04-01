@@ -24,7 +24,7 @@ data:
   DB_HOST: '${DB_HOST}'
   DB_NAME: '${DB_NAME}'
   # ==========================================================================
-  BACKEND_API_URL: "${ENVIRONMENT_URL}/riai/tools"
+  BACKEND_API_URL: '${ENVIRONMENT_URL}/riai/tools'
   # ==========================================================================
   # Redis - host substituted from SSM during deployment
   # SSM path: /riai/redis/host
@@ -79,4 +79,3 @@ data:
   VERIFY_TOKEN_SIGNATURE: 'false'
   MCP_AUTH_ENABLED: 'false'
   PPT_SHOW_INFERRED_IN_SLIDE_DECK: 'true'
-  BACKEND_API_URL: '${ENVIRONMENT_URL}/riai/tools'
