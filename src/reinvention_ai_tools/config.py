@@ -59,11 +59,11 @@ class Settings(BaseSettings):
     ALLOWED_ORIGINS: List[str] = ["*"]
 
     # Keycloak / Auth
-    KEYCLOAK_URL: str = "https://reinventionai-sandbox.accenture.com/keycloak"
-    REALM: str = "eng-sandbox1"
-    KEYCLOAK_CLIENT_ID: str = "tools-backend-core"
+    KEYCLOAK_URL: str = ""
+    REALM: str = ""
+    KEYCLOAK_CLIENT_ID: str = ""
     KEYCLOAK_CLIENT_SECRET: str = ""
-    EXPECTED_AUDIENCE: str = "tools-backend-core"
+    EXPECTED_AUDIENCE: str = ""
     KEYCLOAK_JWKS_URL: str = ""
     VERIFY_TOKEN_SIGNATURE: bool = False
     MCP_AUTH_ENABLED: bool = False  # Set to False to disable JWT auth for MCP server
