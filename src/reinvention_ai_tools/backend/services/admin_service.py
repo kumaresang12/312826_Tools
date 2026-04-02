@@ -1,12 +1,15 @@
 import asyncio
 import json
 import logging
+import time
 from typing import List, Optional, Dict, Any, Union, Callable
 from datetime import datetime, timezone
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 from jsonschema import validate, ValidationError
 from reinvention_ai_tools.config import settings
+
+from event_library import send_event, EventContext
 
 from reinvention_ai_tools.backend.schemas.admin_schemas import (
     ToolRegistrationRequest,
@@ -108,7 +111,16 @@ class AdminService:
         
         tool = await self.db.register_tool(tool_data)
         await self.db_session.commit()
-        
+
+        try:
+            await send_event(
+                event_type="tools.tool.registered",
+                context=EventContext(tool_id=request.tool_id, actor_type="system"),
+                payload={"tool_id": request.tool_id, "version": request.version, "registration_type": request.registration_type, "status": "active"},
+            )
+        except Exception:
+            pass
+
         return ToolRegistrationResponse(
             **request.dict(),
             registered_at=tool.registered_at,
@@ -177,8 +189,22 @@ class AdminService:
         success = await self.db.update_tool_status(tool_id, version, ToolStatus.DEPRECATED)
         if not success:
             raise ValueError(f"Tool {tool_id} v{version} not found")
-            
+
         await self.db_session.commit()
+
+        try:
+            await send_event(
+                event_type="tools.tool.deprecated",
+                context=EventContext(tool_id=tool_id, actor_type="system"),
+                payload={
+                    "tool_id": tool_id,
+                    "version": version,
+                    "support_ends_at": str(request.support_ends_at) if request.support_ends_at else None,
+                },
+            )
+        except Exception:
+            pass
+
         return {
             "tool_id": tool_id,
             "version": version,
@@ -192,8 +218,18 @@ class AdminService:
         success = await self.db.update_tool_status(tool_id, version, ToolStatus.RETIRED)
         if not success:
             raise ValueError(f"Tool {tool_id} v{version} not found")
-            
+
         await self.db_session.commit()
+
+        try:
+            await send_event(
+                event_type="tools.tool.retired",
+                context=EventContext(tool_id=tool_id, actor_type="system"),
+                payload={"tool_id": tool_id, "version": version},
+            )
+        except Exception:
+            pass
+
         return {
             "tool_id": tool_id,
             "version": version,
@@ -243,7 +279,21 @@ class AdminService:
             tenant_id, request.enabled, request.reason, request.expires_at
         )
         await self.db_session.commit()
-        
+
+        try:
+            await send_event(
+                event_type="tools.tenant.kill_switch_updated",
+                context=EventContext(tenant_id=tenant_id, actor_type="system"),
+                payload={
+                    "tenant_id": tenant_id,
+                    "kill_switch_enabled": request.enabled,
+                    "reason": request.reason,
+                    "expires_at": str(request.expires_at) if request.expires_at else None,
+                },
+            )
+        except Exception:
+            pass
+
         return {
             "tenant_id": tenant_id,
             "kill_switch_enabled": request.enabled,
@@ -490,10 +540,65 @@ class AdminService:
             print("Input validation failed:", e.message)
             raise ValueError(f"Input validation failed: {e.message}")
 
-        mcp_result = await self._invoke_mcp_tool(request)
-        tool_output = self._extract_tool_result_payload(mcp_result)
-        bucket, key = self._extract_bucket_key(tool_output)
-        artifact = await self._persist_artifact(request, bucket=bucket, key=key)
+        _start = time.monotonic()
+        try:
+            await send_event(
+                event_type="tools.tool.invoked",
+                context=EventContext(
+                    tool_id=request.tool_id,
+                    tenant_id=request.tenant_id,
+                    region=request.region,
+                    actor_type="system",
+                ),
+                payload={"tool_id": request.tool_id, "version": request.version},
+            )
+        except Exception:
+            pass
+
+        try:
+            mcp_result = await self._invoke_mcp_tool(request)
+            tool_output = self._extract_tool_result_payload(mcp_result)
+            bucket, key = self._extract_bucket_key(tool_output)
+            artifact = await self._persist_artifact(request, bucket=bucket, key=key)
+        except Exception as _exc:
+            try:
+                await send_event(
+                    event_type="tools.tool.failed",
+                    context=EventContext(
+                        tool_id=request.tool_id,
+                        tenant_id=request.tenant_id,
+                        region=request.region,
+                        status="failure",
+                        latency_ms=int((time.monotonic() - _start) * 1000),
+                        actor_type="system",
+                    ),
+                    payload={"tool_id": request.tool_id, "error_message": str(_exc)},
+                    error_code=type(_exc).__name__,
+                )
+            except Exception:
+                pass
+            raise
+
+        try:
+            _latency_ms = int((time.monotonic() - _start) * 1000)
+            await send_event(
+                event_type="tools.tool.completed",
+                context=EventContext(
+                    tool_id=request.tool_id,
+                    tenant_id=request.tenant_id,
+                    region=request.region,
+                    status="success",
+                    latency_ms=_latency_ms,
+                    actor_type="system",
+                ),
+                payload={
+                    "tool_id": request.tool_id,
+                    "latency_ms": _latency_ms,
+                },
+            )
+        except Exception:
+            pass
+
         return ToolInvokeResponse(
             tool_id=request.tool_id,
             version=request.version,
@@ -509,4 +614,3 @@ class AdminService:
         # Keep backward compatibility for callers that use invoke-api route.
         # Internally this now follows the same MCP protocol + backend artifact flow.
         return await self.invoke_tool(request)
-

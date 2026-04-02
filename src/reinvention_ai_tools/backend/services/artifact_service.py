@@ -51,6 +51,7 @@ from reinvention_ai_tools.storage.minio_client import (
     copy_file_into_artifact,
     delete_temp_artifact,
 )
+from event_library import send_event, EventContext
 
 
 class ArtifactService:
@@ -369,6 +370,24 @@ class ArtifactService:
                     delete_temp_artifact(request.content_uri)
                 except Exception:
                     pass
+                try:
+                    await send_event(
+                        event_type="tools.artifact.created",
+                        context=EventContext(
+                            artifact_id=str(uuid.uuid5(uuid.NAMESPACE_URL, artifact.artifact_id)),
+                            tenant_id=tenant_id,
+                            tool_id=request.metadata.created_by_tool,
+                            actor_type="system",
+                        ),
+                        payload={
+                            "artifact_id": artifact.artifact_id,
+                            "artifact_type": artifact_type,
+                            "size_bytes": artifact.size_bytes,
+                            "tool_id": request.metadata.created_by_tool,
+                        },
+                    )
+                except Exception:
+                    pass
                 return self._to_response(artifact)
             except (ResidencyViolation, InvalidArtifactType):
                 raise
@@ -544,6 +563,23 @@ class ArtifactService:
                 await db.commit()
                 try:
                     delete_temp_artifact(request.content_uri)
+                except Exception:
+                    pass
+                try:
+                    await send_event(
+                        event_type="tools.artifact.versioned",
+                        context=EventContext(
+                            artifact_id=artifact_id,
+                            tenant_id=tenant_id,
+                            tool_id=artifact_row.created_by_tool,
+                            actor_type="system",
+                        ),
+                        payload={
+                            "artifact_id": artifact_id,
+                            "version": request.new_version,
+                            "parent_version": request.parent_version,
+                        },
+                    )
                 except Exception:
                     pass
                 return self._to_response(artifact_row)
@@ -800,6 +836,24 @@ class ArtifactService:
 
             await db.commit()
             await db.refresh(artifact)
+
+            try:
+                await send_event(
+                    event_type="tools.artifact.deleted",
+                    context=EventContext(
+                        artifact_id=artifact_id,
+                        tenant_id=tenant_id,
+                        tool_id=artifact.created_by_tool,
+                        actor_type="system",
+                    ),
+                    payload={
+                        "artifact_id": artifact_id,
+                        "deleted_by": request.deleted_by,
+                        "deletion_reason": request.deletion_reason,
+                    },
+                )
+            except Exception:
+                pass
 
             return self._to_response(artifact)
 
