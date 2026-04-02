@@ -7,7 +7,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -82,6 +82,15 @@ class ToolResult(BaseModel):
     metrics: Optional[dict] = None
     bucket: Optional[str] = None
     key: Optional[str] = None
+    summarised_text: Optional[str] = None  # Optional; used by cumulative summary tool for chat display
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, serializer):
+        """Omit summarised_text when None so other tools' output is unchanged."""
+        data = serializer(self)
+        if data.get("summarised_text") is None:
+            data = {k: v for k, v in data.items() if k != "summarised_text"}
+        return data
 
     def dict(self, **kwargs: Any) -> dict:
         """Alias for model_dump for Pydantic v2 compatibility.

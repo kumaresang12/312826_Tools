@@ -7,8 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-import litellm
-from litellm import acompletion
+from reinvention_ai_tools.mcp_server.tools_jtbd.llm_http_client import async_chat_completion as acompletion
 
 
 # Sensitive keys that should never be logged in clear text
@@ -39,11 +38,7 @@ def redact_sensitive_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ensure_litellm_debug_file_handler(litellm_debug_path: Path) -> None:
-    """Turn on LiteLLM debug + attach file handler (idempotent)."""
-    try:
-        litellm._turn_on_debug()
-    except Exception:
-        return
+    """Attach a file handler to LiteLLM loggers (idempotent). No-op when litellm is not installed."""
     handler = logging.FileHandler(litellm_debug_path, mode="a", encoding="utf-8")
     handler.setLevel(logging.DEBUG)
     handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))

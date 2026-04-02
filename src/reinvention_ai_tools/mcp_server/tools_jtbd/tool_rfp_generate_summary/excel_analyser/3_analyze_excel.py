@@ -107,7 +107,7 @@ def get_azure_openai_env_config() -> AzureOpenAIEnvConfig:
     api_key = _get("LLM_API_KEY") or _get("OPENAI_API_KEY")
     api_version = _get("LLM_API_VERSION") or _get("OPENAI_API_VERSION") or "2024-12-01-preview"
     azure_endpoint = _get("LLM_API_BASE") or _get("AZURE_ENDPOINT")
-    deployment = _get("LLM_DEPLOYMENT") or _get("LLM_MODEL") or _get("OPENAI_MODEL") or "gpt-5.2-chat"
+    deployment = _get("LLM_MODEL") or _get("LLM_DEPLOYMENT") or _get("OPENAI_MODEL") or "gpt-5.2-chat"
     temperature = _safe_float(_get("LLM_TEMPERATURE") or _get("TEMPERATURE"))
 
     missing = []

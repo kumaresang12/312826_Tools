@@ -16,4 +16,4 @@ COPY tools-new-2396-jira/312826_Tools .
 
 EXPOSE 8025
 
-CMD ["python", "-m", "reinvention_ai_tools.mcp_server", "--transport", "streamable-http", "--host", "0.0.0.0", "--port", "8025"]
+CMD ["python", "-m", "reinvention_ai_tools.mcp_server", "--http", "--host", "0.0.0.0", "--port", "8025"]

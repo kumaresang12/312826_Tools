@@ -22,7 +22,7 @@ def llm_api_version() -> str:
 
 
 def llm_deployment() -> str:
-    return str(os.getenv("LLM_DEPLOYMENT") or os.getenv("LLM_MODEL") or "").strip()
+    return str(os.getenv("LLM_MODEL") or os.getenv("LLM_DEPLOYMENT") or "").strip()
 
 
 def llm_temperature_default() -> float:
@@ -75,7 +75,7 @@ def litellm_model(model: str, api_key: str, api_base: str | None = None) -> str:
         or str(os.getenv("OPENAI_API_BASE") or "").strip()
     ).strip()
     if base:
-        deployment = llm_deployment() or model or "gpt-5.2-chat"
+        deployment = llm_deployment() or model or "gpt-5.1-chat"
         return f"azure/{deployment}"
     if not model:
         return model
