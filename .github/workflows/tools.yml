@@ -111,14 +111,14 @@ jobs:
         REALM=/riai/canvas/keycloak/realm
         EXPECTED_AUDIENCE=/riai/canvas/keycloak/backend_client_id
         KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
+        KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
+        KEYCLOAK_CLIENT_SECRET=/riai/canvas/keycloak/backend_client_secret
 
       # Preview deployment without applying resources when true.
       dry-run: ${{ inputs.dry-run }} 
     
-    secrets: 
-      secret-parameters: |
-        KEYCLOAK_CLIENT_ID=${{ secrets.KEYCLOAK_CLIENT_ID_DEV01 }}
-        KEYCLOAK_CLIENT_SECRET=${{ secrets.KEYCLOAK_CLIENT_SECRET_DEV01 }}
+   
+        
 
   # ============================================
   # JOB: BUILD AND DEPLOY TOOLS MCP SERVER
@@ -184,9 +184,8 @@ jobs:
         REALM=/riai/canvas/keycloak/realm
         EXPECTED_AUDIENCE=/riai/canvas/keycloak/backend_client_id
         KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
+        KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
+        KEYCLOAK_CLIENT_SECRET=/riai/canvas/keycloak/backend_client_secret
       # Preview deployment without applying resources when true.
       dry-run: ${{ inputs.dry-run }}    
-    secrets: 
-      secret-parameters: |
-        KEYCLOAK_CLIENT_ID=${{ secrets.KEYCLOAK_CLIENT_ID_DEV01 }}
-        KEYCLOAK_CLIENT_SECRET=${{ secrets.KEYCLOAK_CLIENT_SECRET_DEV01 }}
+   
