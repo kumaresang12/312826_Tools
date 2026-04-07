@@ -6,7 +6,7 @@ ENV PYTHONPATH=/app/src
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-
+COPY src/reinvention_ai_tools/ .
 COPY . .
 
 EXPOSE 8000
