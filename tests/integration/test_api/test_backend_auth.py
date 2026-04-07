@@ -31,7 +31,6 @@ def _valid_payload(**overrides: Any) -> Dict[str, Any]:
         "sub": "user-123",
         "aud": ["tools-backend-api"],
         "exp": int(time.time()) + 3600,
-        "tenant_id": "acme",
         "resource_access": {
             "tools-backend-api": {
                 "roles": ["tools_executor"],
@@ -65,7 +64,7 @@ class TestAuthDisabled:
 
     def test_get_artifact_no_token(self, _mock, client):
         """Endpoints return data (or 404/500) but NOT 401."""
-        resp = client.get("/v1/artifacts", params={"artifact_id": "test-123"})
+        resp = client.get("/v1/artifacts", params={"artifact_id": "test-123", "tenant_id": "acme"})
         # May be 404 or 500 (no DB) but must NOT be 401/403
         assert resp.status_code not in (401, 403)
 
@@ -81,24 +80,22 @@ class TestAuthDisabled:
 @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_EXPECTED_AUDIENCE", "tools-backend-api")
 @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_AUTH_ENABLED", True)
 @patch("reinvention_ai_tools.backend.services.keycloak_auth.KEYCLOAK_CLIENT_ID", "tools-backend-api")
-@patch("reinvention_ai_tools.backend.services.keycloak_auth.TENANT_ID_CLAIM", "tenant_id")
 @patch("reinvention_ai_tools.backend.services.auth_service.is_auth_enabled", return_value=True)
-@patch("reinvention_ai_tools.backend.services.auth_service._validate_tenant_exists", new_callable=AsyncMock)
 class TestAuthEnabled:
     """When BACKEND_AUTH_ENABLED=True, endpoints require valid JWT tokens."""
 
     # ── 401: No token ────────────────────────────────────────────────────
 
-    def test_artifacts_no_token_returns_401(self, _mock_tenant, _mock_auth, client):
-        resp = client.get("/v1/artifacts", params={"artifact_id": "test-123"})
+    def test_artifacts_no_token_returns_401(self, _mock_auth, client):
+        resp = client.get("/v1/artifacts", params={"artifact_id": "test-123", "tenant_id": "acme"})
         assert resp.status_code == 401
 
-    def test_admin_tools_no_token_returns_401(self, _mock_tenant, _mock_auth, client):
+    def test_admin_tools_no_token_returns_401(self, _mock_auth, client):
         resp = client.get("/v1/admin/tools")
         assert resp.status_code == 401
 
-    def test_create_artifact_no_token_returns_401(self, _mock_tenant, _mock_auth, client):
-        resp = client.post("/v1/artifacts", json={
+    def test_create_artifact_no_token_returns_401(self, _mock_auth, client):
+        resp = client.post("/v1/artifacts", params={"tenant_id": "acme"}, json={
             "idempotency_key": "test-key",
             "tenant_id": "acme",
             "artifact_type": "document",
@@ -111,128 +108,65 @@ class TestAuthEnabled:
 
     # ── 401: Invalid token ───────────────────────────────────────────────
 
-    def test_garbage_token_returns_401(self, _mock_tenant, _mock_auth, client):
+    def test_garbage_token_returns_401(self, _mock_auth, client):
         resp = client.get(
             "/v1/artifacts",
-            params={"artifact_id": "test-123"},
+            params={"artifact_id": "test-123", "tenant_id": "acme"},
             headers=_auth_header("not-a-jwt"),
         )
         assert resp.status_code == 401
 
     # ── 403: Wrong audience ──────────────────────────────────────────────
 
-    def test_wrong_audience_returns_403(self, _mock_tenant, _mock_auth, client):
+    def test_wrong_audience_returns_403(self, _mock_auth, client):
         token = _make_token(_valid_payload(aud=["wrong-service"]))
         resp = client.get(
             "/v1/artifacts",
-            params={"artifact_id": "test-123"},
+            params={"artifact_id": "test-123", "tenant_id": "acme"},
             headers=_auth_header(token),
         )
         assert resp.status_code == 403
         detail = resp.json().get("detail", resp.json())
         assert detail["error"] == "invalid_audience"
 
-    # ── 401: Missing tenant_id claim ─────────────────────────────────────
+    # ── Valid token passes auth ──────────────────────────────────────────
 
-    def test_missing_tenant_id_returns_401(self, _mock_tenant, _mock_auth, client):
-        payload = _valid_payload()
-        del payload["tenant_id"]
-        token = _make_token(payload)
-        resp = client.get(
-            "/v1/artifacts",
-            params={"artifact_id": "test-123"},
-            headers=_auth_header(token),
-        )
-        assert resp.status_code == 401
-        assert "missing_tenant" in str(resp.json())
-
-    # ── Valid token passes auth (tenant exists) ──────────────────────────
-
-    def test_valid_token_passes_auth(self, _mock_tenant, _mock_auth, client):
+    def test_valid_token_passes_auth(self, _mock_auth, client):
         token = _make_token(_valid_payload())
         resp = client.get(
             "/v1/artifacts",
-            params={"artifact_id": "test-123"},
+            params={"artifact_id": "test-123", "tenant_id": "acme"},
             headers=_auth_header(token),
         )
         # Auth passed → should not be 401/403
         assert resp.status_code not in (401, 403)
 
-    def test_valid_token_admin_list_tools(self, _mock_tenant, _mock_auth, client):
+    def test_valid_token_admin_list_tools(self, _mock_auth, client):
         token = _make_token(_valid_payload())
         resp = client.get("/v1/admin/tools", headers=_auth_header(token))
         assert resp.status_code not in (401, 403)
 
-    # ── Health endpoints are always open ─────────────────────────────────
+    # ── 422: Missing tenant_id query param ───────────────────────────────
 
-    def test_health_no_token(self, _mock_tenant, _mock_auth, client):
-        resp = client.get("/health")
-        assert resp.status_code == 200
-
-    def test_readiness_no_token(self, _mock_tenant, _mock_auth, client):
-        resp = client.get("/health/ready")
-        assert resp.status_code == 200
-
-    # ── tenant_id extracted from JWT ─────────────────────────────────────
-
-    def test_tenant_id_from_token(self, _mock_tenant, _mock_auth, client):
-        """Verify tenant_id is extracted from JWT, not hardcoded."""
-        token = _make_token(_valid_payload(tenant_id="contoso"))
+    def test_missing_tenant_id_param_returns_422(self, _mock_auth, client):
+        """tenant_id is a required query param; omitting it → 422."""
+        token = _make_token(_valid_payload())
         resp = client.get(
             "/v1/artifacts",
             params={"artifact_id": "test-123"},
             headers=_auth_header(token),
         )
-        assert resp.status_code not in (401, 403)
+        assert resp.status_code == 422
 
+    # ── Health endpoints are always open ─────────────────────────────────
 
-# ── Tenant validation against DB ────────────────────────────────────────────
+    def test_health_no_token(self, _mock_auth, client):
+        resp = client.get("/health")
+        assert resp.status_code == 200
 
-@patch("reinvention_ai_tools.backend.services.keycloak_auth.VERIFY_TOKEN_SIGNATURE", False)
-@patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_EXPECTED_AUDIENCE", "tools-backend-api")
-@patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_AUTH_ENABLED", True)
-@patch("reinvention_ai_tools.backend.services.keycloak_auth.KEYCLOAK_CLIENT_ID", "tools-backend-api")
-@patch("reinvention_ai_tools.backend.services.keycloak_auth.TENANT_ID_CLAIM", "tenant_id")
-@patch("reinvention_ai_tools.backend.services.auth_service.is_auth_enabled", return_value=True)
-class TestTenantValidation:
-    """Tenant ID from JWT is validated against tenant_settings table."""
-
-    def test_unregistered_tenant_returns_403(self, _mock_auth, client):
-        """A valid JWT with a tenant_id not in tenant_settings → 403."""
-        async def _reject_tenant(tenant_id, db):
-            from fastapi import HTTPException
-            raise HTTPException(
-                status_code=403,
-                detail={"error": "invalid_tenant", "message": f"Tenant '{tenant_id}' is not registered"},
-            )
-
-        with patch(
-            "reinvention_ai_tools.backend.services.auth_service._validate_tenant_exists",
-            side_effect=_reject_tenant,
-        ):
-            token = _make_token(_valid_payload(tenant_id="unknown-corp"))
-            resp = client.get(
-                "/v1/artifacts",
-                params={"artifact_id": "test-123"},
-                headers=_auth_header(token),
-            )
-            assert resp.status_code == 403
-            detail = resp.json().get("detail", resp.json())
-            assert detail["error"] == "invalid_tenant"
-
-    def test_registered_tenant_passes(self, _mock_auth, client):
-        """A valid JWT with a tenant_id present in tenant_settings → passes."""
-        with patch(
-            "reinvention_ai_tools.backend.services.auth_service._validate_tenant_exists",
-            new_callable=AsyncMock,
-        ):
-            token = _make_token(_valid_payload(tenant_id="acme"))
-            resp = client.get(
-                "/v1/artifacts",
-                params={"artifact_id": "test-123"},
-                headers=_auth_header(token),
-            )
-            assert resp.status_code not in (401, 403)
+    def test_readiness_no_token(self, _mock_auth, client):
+        resp = client.get("/health/ready")
+        assert resp.status_code == 200
 
 
 # ── Error response format ───────────────────────────────────────────────────
@@ -241,20 +175,19 @@ class TestTenantValidation:
 @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_EXPECTED_AUDIENCE", "tools-backend-api")
 @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_AUTH_ENABLED", True)
 @patch("reinvention_ai_tools.backend.services.auth_service.is_auth_enabled", return_value=True)
-@patch("reinvention_ai_tools.backend.services.auth_service._validate_tenant_exists", new_callable=AsyncMock)
 class TestErrorResponseFormat:
     """Auth errors return structured JSON responses."""
 
-    def test_401_has_error_field(self, _mock_tenant, _mock_auth, client):
-        resp = client.get("/v1/artifacts", params={"artifact_id": "x"})
+    def test_401_has_error_field(self, _mock_auth, client):
+        resp = client.get("/v1/artifacts", params={"artifact_id": "x", "tenant_id": "acme"})
         body = resp.json()
         assert "error" in body.get("detail", body)
 
-    def test_403_has_expected_and_received(self, _mock_tenant, _mock_auth, client):
+    def test_403_has_expected_and_received(self, _mock_auth, client):
         token = _make_token(_valid_payload(aud=["wrong"]))
         resp = client.get(
             "/v1/artifacts",
-            params={"artifact_id": "x"},
+            params={"artifact_id": "x", "tenant_id": "acme"},
             headers=_auth_header(token),
         )
         body = resp.json()

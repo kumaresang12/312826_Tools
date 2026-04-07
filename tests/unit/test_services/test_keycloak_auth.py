@@ -11,10 +11,8 @@ import pytest
 
 from reinvention_ai_tools.backend.services.keycloak_auth import (
     AuthenticationError,
-    authenticate_request,
     decode_token,
     extract_roles,
-    extract_tenant_id,
     validate_audience,
     validate_roles,
 )
@@ -137,90 +135,6 @@ class TestRoles:
 
     def test_validate_roles_empty_required_passes(self) -> None:
         validate_roles({}, [])
-
-
-# ── extract_tenant_id ────────────────────────────────────────────────────────
-
-class TestExtractTenantId:
-    @patch("reinvention_ai_tools.backend.services.keycloak_auth.TENANT_ID_CLAIM", "tenant_id")
-    def test_extract_tenant_id(self) -> None:
-        payload = _valid_payload()
-        assert extract_tenant_id(payload) == "acme"
-
-    @patch("reinvention_ai_tools.backend.services.keycloak_auth.TENANT_ID_CLAIM", "tenant_id")
-    def test_missing_tenant_id_raises(self) -> None:
-        with pytest.raises(AuthenticationError) as exc_info:
-            extract_tenant_id({"sub": "user-123"})
-        assert exc_info.value.status_code == 401
-        assert exc_info.value.error == "missing_tenant"
-
-    @patch("reinvention_ai_tools.backend.services.keycloak_auth.TENANT_ID_CLAIM", "organization_id")
-    def test_custom_claim_name(self) -> None:
-        payload = {"sub": "user-123", "organization_id": "contoso"}
-        assert extract_tenant_id(payload) == "contoso"
-
-
-# ── authenticate_request ────────────────────────────────────────────────────
-
-@patch("reinvention_ai_tools.backend.services.keycloak_auth.VERIFY_TOKEN_SIGNATURE", False)
-@patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_EXPECTED_AUDIENCE", "tools-backend-api")
-@patch("reinvention_ai_tools.backend.services.keycloak_auth.KEYCLOAK_CLIENT_ID", "tools-backend-api")
-class TestAuthenticateRequest:
-    @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_AUTH_ENABLED", True)
-    def test_missing_header(self) -> None:
-        with pytest.raises(AuthenticationError) as exc_info:
-            authenticate_request(None)
-        assert exc_info.value.status_code == 401
-        assert exc_info.value.error == "unauthorized"
-
-    @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_AUTH_ENABLED", True)
-    def test_malformed_header(self) -> None:
-        with pytest.raises(AuthenticationError) as exc_info:
-            authenticate_request("Token abc123")
-        assert exc_info.value.status_code == 401
-
-    @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_AUTH_ENABLED", True)
-    def test_valid_bearer(self) -> None:
-        payload = _valid_payload()
-        token = _make_token(payload)
-        result = authenticate_request(f"Bearer {token}", required_roles=["tools_executor"])
-        assert result["sub"] == "user-123"
-
-    @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_AUTH_ENABLED", True)
-    def test_wrong_audience(self) -> None:
-        payload = _valid_payload(aud=["other-service"])
-        token = _make_token(payload)
-        with pytest.raises(AuthenticationError) as exc_info:
-            authenticate_request(f"Bearer {token}")
-        assert exc_info.value.error == "invalid_audience"
-        assert exc_info.value.status_code == 403
-
-    @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_AUTH_ENABLED", True)
-    def test_insufficient_roles(self) -> None:
-        payload = _valid_payload()
-        token = _make_token(payload)
-        with pytest.raises(AuthenticationError) as exc_info:
-            authenticate_request(f"Bearer {token}", required_roles=["tools_admin"])
-        assert exc_info.value.error == "forbidden"
-
-    @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_AUTH_ENABLED", True)
-    def test_no_roles_required(self) -> None:
-        payload = _valid_payload()
-        token = _make_token(payload)
-        result = authenticate_request(f"Bearer {token}", required_roles=[])
-        assert result["sub"] == "user-123"
-
-    @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_AUTH_ENABLED", False)
-    def test_auth_disabled_returns_placeholder(self) -> None:
-        result = authenticate_request(None)
-        assert result["sub"] == "anonymous"
-        assert result["tenant_id"] == "acme"
-        assert result["auth_disabled"] is True
-
-    @patch("reinvention_ai_tools.backend.services.keycloak_auth.BACKEND_AUTH_ENABLED", False)
-    def test_auth_disabled_ignores_token(self) -> None:
-        result = authenticate_request("Bearer some-invalid-token")
-        assert result["auth_disabled"] is True
 
 
 # ── AuthenticationError ─────────────────────────────────────────────────────

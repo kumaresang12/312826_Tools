@@ -21,6 +21,7 @@ from reinvention_ai_tools.backend.data_models.artifact import (
     ArtifactVersion as VersionModel,
 )
 from reinvention_ai_tools.backend.data_models.lineage import LineageRecord
+from reinvention_ai_tools.backend.data_models.tenant import TenantSettings
 from reinvention_ai_tools.backend.db_operations.database import AsyncSessionLocal
 from reinvention_ai_tools.backend.db_operations.redis_client import RedisClient
 from reinvention_ai_tools.backend.schemas.artifact_schemas import (
@@ -42,6 +43,7 @@ from reinvention_ai_tools.backend.schemas.artifact_schemas import (
 from reinvention_ai_tools.backend.services.exceptions import (
     InvalidArtifactType,
     ResidencyViolation,
+    TenantNotFound,
 )
 from reinvention_ai_tools.config import settings
 from reinvention_ai_tools.storage.minio_client import (
@@ -180,6 +182,12 @@ class ArtifactService:
                         required_region=settings.SUPPORTED_REGIONS,
                         requested_region=region,
                     )
+
+                tenant = (
+                    await db.execute(select(TenantSettings).where(TenantSettings.tenant_id == tenant_id))
+                ).scalars().first()
+                if not tenant:
+                    raise TenantNotFound(tenant_id=tenant_id)
 
                 cached_data = redis_client.get(cache_key)
                 if cached_data:

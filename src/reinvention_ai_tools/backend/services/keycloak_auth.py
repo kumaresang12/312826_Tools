@@ -4,8 +4,7 @@ Provides:
 - JWT decoding with optional JWKS signature verification (RS256).
 - Audience (``aud``) claim validation.
 - Role extraction from ``resource_access.<client_id>.roles``.
-- Tenant ID extraction from JWT claims (per ADR-005).
-- A reusable ``authenticate_request`` helper for FastAPI dependencies.
+- A reusable ``is_auth_enabled`` toggle for FastAPI dependencies.
 """
 
 from __future__ import annotations
@@ -33,7 +32,6 @@ KEYCLOAK_JWKS_URL: str = (
 )
 VERIFY_TOKEN_SIGNATURE: bool = settings.VERIFY_TOKEN_SIGNATURE
 BACKEND_AUTH_ENABLED: bool = settings.BACKEND_AUTH_ENABLED
-TENANT_ID_CLAIM: str = settings.TENANT_ID_CLAIM
 
 # ── JWKS key cache ──────────────────────────────────────────────────────────
 
@@ -182,60 +180,8 @@ def validate_roles(payload: Dict[str, Any], required_roles: Sequence[str]) -> No
         )
 
 
-# ── Tenant ID extraction ────────────────────────────────────────────────────
-
-def extract_tenant_id(payload: Dict[str, Any]) -> str:
-    """Extract tenant_id from JWT claims.
-
-    Per ADR-005, tenant_id MUST come from the JWT token, never from
-    query parameters or request body.
-
-    The claim name is configurable via ``TENANT_ID_CLAIM`` setting.
-    Raises ``AuthenticationError`` (401) if the claim is missing.
-    """
-    tenant_id = payload.get(TENANT_ID_CLAIM)
-    if not tenant_id:
-        raise AuthenticationError(
-            401,
-            "missing_tenant",
-            f"Token missing required claim: {TENANT_ID_CLAIM}",
-        )
-    return tenant_id
-
-
-# ── High-level authenticate helper ──────────────────────────────────────────
+# ── High-level helpers ───────────────────────────────────────────────────────
 
 def is_auth_enabled() -> bool:
     """Return whether backend authentication is enabled."""
     return BACKEND_AUTH_ENABLED
-
-
-def authenticate_request(
-    authorization_header: Optional[str],
-    required_roles: Sequence[str] = (),
-) -> Dict[str, Any]:
-    """Full authentication pipeline: extract → decode → audience → roles.
-
-    Returns the decoded token payload on success.
-    When ``BACKEND_AUTH_ENABLED`` is False, returns a placeholder payload.
-    Raises ``AuthenticationError`` on any failure (when auth is enabled).
-    """
-    if not BACKEND_AUTH_ENABLED:
-        return {"sub": "anonymous", "tenant_id": "acme", "auth_disabled": True}
-
-    if not authorization_header:
-        raise AuthenticationError(
-            401, "unauthorized", "Missing or invalid Authorization header"
-        )
-
-    parts = authorization_header.split()
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        raise AuthenticationError(
-            401, "unauthorized", "Missing or invalid Authorization header"
-        )
-
-    token = parts[1]
-    payload = decode_token(token)
-    validate_audience(payload)
-    validate_roles(payload, required_roles)
-    return payload

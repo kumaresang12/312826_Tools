@@ -78,4 +78,12 @@ data:
   KEYCLOAK_JWKS_URL: '${KEYCLOAK_JWKS_URL}'
   VERIFY_TOKEN_SIGNATURE: 'true'
   MCP_AUTH_ENABLED: 'true'
+  BACKEND_REQUIRED_ROLES: '["tools_executor","tools_admin","manager"]'
+  BACKEND_AUTH_ENABLED: 'true'
+  
+  # ==========================================================================
+  # Tool specific configuration can be added here, e.g.:
+  # Tool_Specific_Settings: 'true'  
+  # ==========================================================================
+
   PPT_SHOW_INFERRED_IN_SLIDE_DECK: 'true'
