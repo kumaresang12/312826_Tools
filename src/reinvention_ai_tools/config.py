@@ -68,6 +68,12 @@ class Settings(BaseSettings):
     VERIFY_TOKEN_SIGNATURE: bool = False
     MCP_AUTH_ENABLED: bool = False  # Set to False to disable JWT auth for MCP server
 
+    # Backend FastAPI Auth
+    BACKEND_AUTH_ENABLED: bool = False  # Set to True to enable JWT auth for backend API
+    BACKEND_EXPECTED_AUDIENCE: str = ""  # Backend's own audience (falls back to EXPECTED_AUDIENCE)
+    BACKEND_REQUIRED_ROLES: List[str] = []  # Default required roles for backend endpoints
+    TENANT_ID_CLAIM: str = "tenant_id"  # JWT claim that holds the tenant identifier
+
     # Export Settings
     EXPORT_RETENTION_DAYS: int = 90
     MAX_EXPORT_SIZE_MB: int = 100

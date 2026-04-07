@@ -18,6 +18,7 @@ from reinvention_ai_tools.backend.schemas.artifact_schemas import (
 )
 
 from reinvention_ai_tools.backend.services.artifact_service import ArtifactService
+from reinvention_ai_tools.backend.services.auth_service import get_current_tenant
 
 router = APIRouter()
 
@@ -42,7 +43,7 @@ router = APIRouter()
 async def create_artifact(
     request: CreateArtifactRequest,
     response: Response,
-    tenant_id: str = "acme",
+    tenant_id: str = Depends(get_current_tenant),
     region: str = "us-east-1"
 ):
     """
@@ -86,7 +87,7 @@ async def create_artifact(
 async def get_artifact(
     artifact_id: str = Query(...),
     version: Optional[str] = Query(None),
-    tenant_id: str = "acme",
+    tenant_id: str = Depends(get_current_tenant),
 ):
     """
     Get artifact by ID and optional version.
@@ -114,7 +115,7 @@ async def get_artifact(
 @router.post(":search", response_model=SearchResponse)
 async def search_artifacts(
     request: SearchRequest,
-    tenant_id: str = "acme",
+    tenant_id: str = Depends(get_current_tenant),
 ):
     """
     Search artifacts with full-text query, typed filters and pagination.
@@ -138,7 +139,7 @@ async def search_artifacts(
 async def create_artifact_version(
     artifact_id: str,
     request: CreateVersionRequest,
-    tenant_id: str = "acme",
+    tenant_id: str = Depends(get_current_tenant),
     region: str = "us-east-1",
 ):
     """Create a new immutable version for an existing artifact."""
@@ -159,7 +160,7 @@ async def create_artifact_version(
 @router.get("/{artifact_id:path}/versions", response_model=ArtifactVersionListResponse)
 async def list_artifact_versions(
     artifact_id: str,
-    tenant_id: str = "acme",
+    tenant_id: str = Depends(get_current_tenant),
 ):
     """List all versions for an artifact."""
     artifact_service = ArtifactService()
@@ -174,7 +175,7 @@ async def list_artifact_versions(
 async def soft_delete_artifact(
     artifact_id: str,
     request: SoftDeleteArtifactRequest,
-    tenant_id: str = "acme",
+    tenant_id: str = Depends(get_current_tenant),
 ):
     """
     Soft delete an artifact by marking it as deleted.

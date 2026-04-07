@@ -1,66 +1,81 @@
 """
-Authentication service
+Authentication service — FastAPI dependencies for JWT auth.
+
+Uses direct Keycloak JWT validation via keycloak_auth module.
+SecuritySpineClient interface preserved for future Security Spine migration.
 """
 
 from typing import Optional
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
-from reinvention_ai_tools.backend.integration.security_spine.security_spine_client import SecuritySpineClient
+from reinvention_ai_tools.backend.services.keycloak_auth import (
+    AuthenticationError,
+    authenticate_request,
+    decode_token,
+    extract_tenant_id,
+    is_auth_enabled,
+    validate_audience,
+    validate_roles,
+)
+from reinvention_ai_tools.config import settings
 
-security = HTTPBearer()
-security_spine_client = SecuritySpineClient()
+security = HTTPBearer(auto_error=False)
 
 
 async def get_current_tenant(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> str:
     """
     Extract and validate JWT token, return tenant_id.
     This is a FastAPI dependency for authentication.
+
+    When BACKEND_AUTH_ENABLED is False, returns a placeholder tenant_id ("acme").
+    Per ADR-005, tenant_id is ALWAYS extracted from the JWT — never from query params.
     """
-    token = credentials.credentials
-    
-    try:
-        token_data = await security_spine_client.validate_token(token)
-        
-        if not token_data or not token_data.get("tenant_id"):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token"
-            )
-        
-        return token_data["tenant_id"]
-    
-    except Exception as e:
+    if not is_auth_enabled():
+        return "acme"
+
+    if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Authentication failed: {str(e)}"
+            detail={"error": "unauthorized", "message": "Missing Authorization header"},
         )
+
+    token = credentials.credentials
+    try:
+        payload = decode_token(token)
+        validate_audience(payload)
+        validate_roles(payload, settings.BACKEND_REQUIRED_ROLES)
+        return extract_tenant_id(payload)
+    except AuthenticationError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.to_dict())
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
 ) -> dict:
     """
     Extract and validate JWT token, return full user context.
+
+    When BACKEND_AUTH_ENABLED is False, returns an anonymous placeholder.
     """
-    token = credentials.credentials
-    
-    try:
-        token_data = await security_spine_client.validate_token(token)
-        
-        if not token_data:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token"
-            )
-        
-        return token_data
-    
-    except Exception as e:
+    if not is_auth_enabled():
+        return {"sub": "anonymous", "tenant_id": "acme", "auth_disabled": True}
+
+    if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Authentication failed: {str(e)}"
+            detail={"error": "unauthorized", "message": "Missing Authorization header"},
         )
+
+    token = credentials.credentials
+    try:
+        payload = decode_token(token)
+        validate_audience(payload)
+        validate_roles(payload, settings.BACKEND_REQUIRED_ROLES)
+        return payload
+    except AuthenticationError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.to_dict())
+
 
