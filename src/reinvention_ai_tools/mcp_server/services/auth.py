@@ -218,7 +218,7 @@ def authenticate_request(
     token = parts[1]
     payload = decode_token(token)
     validate_audience(payload)
-    # validate_roles(payload, required_roles)
+    validate_roles(payload, required_roles)
     return payload
 
 
