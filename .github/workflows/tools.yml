@@ -74,7 +74,7 @@ jobs:
       coverage-threshold: "0"
 
       # ECR / Docker build settings for Tools API image.
-      ecr-repository: "reinvention-ai/tools-api"
+      ecr-repository: "reinvention-ai/tools-apii"
       dockerfile: docker/Dockerfile.api
       docker-context: "."
       image-tag: ${{ github.sha }}
@@ -84,7 +84,7 @@ jobs:
       k8s-namespace: "tools"
       k8s-manifests-path: k8s/
       k8s-deployment-name: tools-api
-      image-placeholder: reinvention-ai/tools-api:latest
+      image-placeholder: reinvention-ai/tools-apii:latest
       use-kustomize: true
 
       # SSM parameter mapping (ENV_VAR_NAME=/ssm/path).
