@@ -16,6 +16,10 @@ from reinvention_ai_tools.backend.schemas.artifact_schemas import (
     SearchResponse,
     SoftDeleteArtifactRequest,
 )
+from reinvention_ai_tools.backend.schemas.export_schemas import (
+    ExportRequest,
+    ExportResponse,
+)
 
 from reinvention_ai_tools.backend.services.artifact_service import ArtifactService
 
@@ -169,6 +173,36 @@ async def list_artifact_versions(
         raise
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@router.post(
+    "/{artifact_id:path}:export",
+    response_model=ExportResponse,
+    summary="Export artifact",
+    responses={
+        403: {"description": "Export denied (policy violation)"},
+    },
+)
+async def export_artifact(
+    artifact_id: str,
+    request: ExportRequest,
+    tenant_id: str = "acme",
+) -> ExportResponse:
+    """Export artifact in the requested format with policy gates and signed URL."""
+    artifact_service = ArtifactService()
+    try:
+        return await artifact_service.export_artifact(
+            artifact_id=artifact_id,
+            tenant_id=tenant_id,
+            request=request,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"code": "EXPORT_FAILED", "message": str(e)},
+        )
+
 
 @router.delete("/{artifact_id:path}", response_model=ArtifactResponse)
 async def soft_delete_artifact(
