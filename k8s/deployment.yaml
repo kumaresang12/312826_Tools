@@ -22,7 +22,7 @@ spec:
       serviceAccountName: tools-sa
       containers:
         - name: tools-api
-          image: reinvention-ai/tools-api:latest
+          image: reinvention-ai/tools-apii:latest
           imagePullPolicy: Always
           ports:
             - name: http
