@@ -4,9 +4,11 @@ FastAPI application entry point
 
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from reinvention_ai_tools.backend.api_endpoints import artifacts, lineage, admin, events
+from reinvention_ai_tools.backend.services.keycloak_auth import AuthenticationError
 from reinvention_ai_tools.config import settings
 from reinvention_ai_tools.backend.db_operations.database import engine, Base
 from reinvention_ai_tools.backend.data_models.artifact import Artifact, ArtifactVersion
@@ -42,6 +44,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(AuthenticationError)
+async def authentication_error_handler(request: Request, exc: AuthenticationError):
+    return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
+
 
 # Include routers
 app.include_router(artifacts.router, prefix="/v1/artifacts", tags=["Artifacts"])
