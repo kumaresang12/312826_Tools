@@ -7,7 +7,7 @@ import json
 import re
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -40,6 +40,11 @@ from reinvention_ai_tools.backend.schemas.artifact_schemas import (
     SoftDeleteArtifactRequest,
     SUPPORTED_ARTIFACT_TYPES,
 )
+from reinvention_ai_tools.backend.schemas.export_schemas import (
+    ARTIFACT_TYPE_EXPORT_FORMATS,
+    ExportRequest,
+    ExportResponse,
+)
 from reinvention_ai_tools.backend.services.exceptions import (
     InvalidArtifactType,
     ResidencyViolation,
@@ -50,6 +55,8 @@ from reinvention_ai_tools.storage.minio_client import (
     client as minio_client,
     copy_file_into_artifact,
     delete_temp_artifact,
+    build_download_url,
+    _resolve_bucket,
 )
 
 
@@ -802,6 +809,70 @@ class ArtifactService:
             await db.refresh(artifact)
 
             return self._to_response(artifact)
+
+    async def export_artifact(
+        self,
+        artifact_id: str,
+        tenant_id: str,
+        request: ExportRequest,
+    ) -> ExportResponse:
+        """Validate format eligibility, generate a signed URL and return an ExportResponse."""
+        artifact = await self.get_artifact(artifact_id, tenant_id, version=request.version)
+
+        artifact_type = (
+            artifact.artifact_type.value
+            if hasattr(artifact.artifact_type, "value")
+            else str(artifact.artifact_type)
+        )
+        available_formats = ARTIFACT_TYPE_EXPORT_FORMATS.get(artifact_type, [])
+
+        if request.format not in available_formats:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error": {
+                        "code": "EXPORT_DENIED",
+                        "message": f"Export format '{request.format}' not allowed for artifact type '{artifact_type}'",
+                        "details": {
+                            "artifact_type": artifact_type,
+                            "requested_format": request.format,
+                            "allowed_formats": [f.value for f in available_formats],
+                        },
+                    }
+                },
+            )
+
+        classification = (
+            artifact.classification.value
+            if hasattr(artifact.classification, "value")
+            else str(artifact.classification)
+        )
+        watermark_required = classification in ("Confidential", "Restricted")
+        options = request.options
+        watermark_applied = watermark_required or (options.watermark if options else True)
+
+        export_id = f"export_{uuid.uuid4().hex[:12]}"
+        expires_seconds = 86400
+
+        bucket = _resolve_bucket()
+        signed_url = build_download_url(
+            bucket=bucket,
+            key=artifact.storage_uri,
+            expires_seconds=expires_seconds,
+        )
+
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_seconds)
+
+        return ExportResponse(
+            export_id=export_id,
+            artifact_id=artifact_id,
+            format=request.format,
+            signed_url=signed_url,
+            expires_at=expires_at,
+            export_size_bytes=artifact.size_bytes,
+            watermark_applied=watermark_applied,
+            policy_decision_id=None,  # populated after OPA integration
+        )
 
     def _to_response(self, model: ArtifactModel) -> ArtifactResponse:
         """Map DB model to API response schema."""
