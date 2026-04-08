@@ -3,7 +3,6 @@ from typing import List, Optional
 from datetime import datetime, timezone
 
 from reinvention_ai_tools.backend.services.admin_service import AdminService
-from reinvention_ai_tools.backend.services.auth_service import get_current_user
 from reinvention_ai_tools.backend.db_operations.database import get_db
 from sqlalchemy.ext.asyncio import AsyncSession
 from reinvention_ai_tools.backend.schemas.admin_schemas import (
@@ -62,7 +61,6 @@ async def list_tools(
     tool_id: Optional[str] = Query(None, description="Filter by tool ID"),
     status: Optional[ToolStatus] = Query(None, description="Filter by tool status"),
     service: AdminService = Depends(get_admin_service),
-    current_user: dict = Depends(get_current_user)
 ):
     """List all registered MCP tools (all versions or specific tool)."""
     return await service.list_tools(tool_id=tool_id, status=status)
@@ -76,7 +74,6 @@ async def get_tool_registration(
     tool_id: str = Path(..., description="Tool ID (MCP namespace)", example="tools.rfp.parseProposal"),
     version: str = Path(..., description="Tool version (SemVer)", pattern=r'^\d+\.\d+\.\d+$', example="1.0.0"),
     service: AdminService = Depends(get_admin_service),
-    current_user: dict = Depends(get_current_user)
 ):
     """Retrieve full tool registration (schema, metadata)."""
     result = await service.get_tool_registration(tool_id, version)
@@ -129,7 +126,6 @@ async def retire_tool(
 async def get_tenant_settings(
     tenant_id: str = Path(..., description="Tenant ID", example="acme"),
     service: AdminService = Depends(get_admin_service),
-    current_user: dict = Depends(get_current_user)
 ):
     """Retrieve tenant-specific tool configuration."""
     return await service.get_tenant_settings(tenant_id)
@@ -143,7 +139,6 @@ async def update_tenant_settings(
     request: UpdateTenantSettingsRequest,
     tenant_id: str = Path(...),
     service: AdminService = Depends(get_admin_service),
-    current_user: dict = Depends(get_current_user)
 ):
     """Update tenant-specific tool configuration."""
     return await service.update_tenant_settings(tenant_id, request)
@@ -156,7 +151,6 @@ async def update_kill_switch(
     request: UpdateKillSwitchRequest,
     tenant_id: str = Path(...),
     service: AdminService = Depends(get_admin_service),
-    current_user: dict = Depends(get_current_user)
 ):
     """Emergency control to disable all tool execution for a tenant."""
     return await service.update_kill_switch(tenant_id, request)

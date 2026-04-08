@@ -5,7 +5,7 @@ Artifact API endpoints
 from reinvention_ai_tools.backend.services.exceptions import InvalidArtifactType
 from reinvention_ai_tools.backend.services.exceptions import ResidencyViolation
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, status, Query, Response
+from fastapi import APIRouter, HTTPException, status, Query, Response
 
 from reinvention_ai_tools.backend.schemas.artifact_schemas import (
     CreateArtifactRequest,
@@ -22,7 +22,6 @@ from reinvention_ai_tools.backend.schemas.export_schemas import (
 )
 
 from reinvention_ai_tools.backend.services.artifact_service import ArtifactService
-from reinvention_ai_tools.backend.services.auth_service import get_current_user
 
 router = APIRouter()
 
@@ -49,7 +48,6 @@ async def create_artifact(
     response: Response,
     tenant_id: str = Query(..., description="Tenant ID"),
     region: str = "us-east-1",
-    current_user: dict = Depends(get_current_user),
 ):
     """
     Create a new artifact with versioning and lineage tracking.
@@ -93,7 +91,6 @@ async def get_artifact(
     artifact_id: str = Query(...),
     version: Optional[str] = Query(None),
     tenant_id: str = Query(..., description="Tenant ID"),
-    current_user: dict = Depends(get_current_user),
 ):
     """
     Get artifact by ID and optional version.
@@ -122,7 +119,6 @@ async def get_artifact(
 async def search_artifacts(
     request: SearchRequest,
     tenant_id: str = Query(..., description="Tenant ID"),
-    current_user: dict = Depends(get_current_user),
 ):
     """
     Search artifacts with full-text query, typed filters and pagination.
@@ -148,7 +144,6 @@ async def create_artifact_version(
     request: CreateVersionRequest,
     tenant_id: str = Query(..., description="Tenant ID"),
     region: str = "us-east-1",
-    current_user: dict = Depends(get_current_user),
 ):
     """Create a new immutable version for an existing artifact."""
     artifact_service = ArtifactService()
@@ -169,7 +164,6 @@ async def create_artifact_version(
 async def list_artifact_versions(
     artifact_id: str,
     tenant_id: str = Query(..., description="Tenant ID"),
-    current_user: dict = Depends(get_current_user),
 ):
     """List all versions for an artifact."""
     artifact_service = ArtifactService()
@@ -215,7 +209,6 @@ async def soft_delete_artifact(
     artifact_id: str,
     request: SoftDeleteArtifactRequest,
     tenant_id: str = Query(..., description="Tenant ID"),
-    current_user: dict = Depends(get_current_user),
 ):
     """
     Soft delete an artifact by marking it as deleted.

@@ -7,14 +7,77 @@ import os
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 from reinvention_ai_tools.backend.api_endpoints import artifacts, lineage, admin, events
-from reinvention_ai_tools.backend.services.keycloak_auth import AuthenticationError
+from reinvention_ai_tools.backend.services.keycloak_auth import (
+    AuthenticationError,
+    decode_token,
+    is_auth_enabled,
+    validate_audience,
+    validate_roles,
+)
 from reinvention_ai_tools.config import settings
 from reinvention_ai_tools.backend.db_operations.database import engine, Base
 from reinvention_ai_tools.backend.data_models.artifact import Artifact, ArtifactVersion
 from reinvention_ai_tools.backend.data_models.lineage import LineageRecord
 from reinvention_ai_tools.backend.data_models.tenant import TenantSettings
 from reinvention_ai_tools.backend.data_models.admin import ToolsRegistry
+
+# Paths that bypass JWT authentication
+_PUBLIC_PATHS = {"/health", "/health/ready", "/docs", "/redoc", "/openapi.json"}
+
+
+async def init_db():
+    try:
+        print(f"Attempting to connect to database: {settings.DATABASE_URL.split('@')[-1]}")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        print("Database connection successful and tables created/verified.")
+    except Exception as e:
+        print(f"Database connection failed: {str(e)}")
+        raise
+
+
+class JWTAuthMiddleware(BaseHTTPMiddleware):
+    """Middleware that authenticates every request via Keycloak JWT.
+
+    Skips authentication for public paths (health, docs) and OPTIONS requests.
+    When BACKEND_AUTH_ENABLED is False, sets an anonymous placeholder.
+    On success, stores the decoded payload in request.state.user.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        # Skip CORS preflight
+        if request.method == "OPTIONS":
+            return await call_next(request)
+
+        # Skip public/health endpoints
+        if request.url.path in _PUBLIC_PATHS:
+            return await call_next(request)
+
+        # Auth disabled → anonymous placeholder
+        if not is_auth_enabled():
+            request.state.user = {"sub": "anonymous", "auth_disabled": True}
+            return await call_next(request)
+
+        # Extract Bearer token
+        auth_header = request.headers.get("authorization", "")
+        if not auth_header.startswith("Bearer "):
+            return JSONResponse(
+                status_code=401,
+                content={"error": "unauthorized", "message": "Missing or invalid Authorization header"},
+            )
+
+        token = auth_header[7:]  # strip "Bearer "
+        try:
+            payload = decode_token(token)
+            validate_audience(payload)
+            validate_roles(payload, settings.BACKEND_REQUIRED_ROLES)
+        except AuthenticationError as exc:
+            return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
+
+        request.state.user = payload
+        return await call_next(request)
 
 async def init_db():
     try:
@@ -45,10 +108,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-
-@app.exception_handler(AuthenticationError)
-async def authentication_error_handler(request: Request, exc: AuthenticationError):
-    return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
+# JWT auth middleware — runs on every request (except public paths)
+app.add_middleware(JWTAuthMiddleware)
 
 
 # Include routers
