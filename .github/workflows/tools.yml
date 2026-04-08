@@ -55,7 +55,7 @@ jobs:
   # ============================================
   build-and-deploy-tools-api:
     name: Build & Deploy Tools API
-    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-k8s-build-deploy.yml@dev
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-k8s-build-deploy.yml@feat/RIAI-000-workflow-github-secret-test-shubham
     with:
       # Working directory where the application source code is located.
       working-directory: "."
@@ -187,5 +187,9 @@ jobs:
         KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
         KEYCLOAK_CLIENT_SECRET=/riai/tools/keycloak/backend_client_secret
       # Preview deployment without applying resources when true.
-      dry-run: ${{ inputs.dry-run }}    
+      dry-run: ${{ inputs.dry-run }} 
+    secrets:
+      secret-parameters:
+        MY_API_KEY=secrets.API_KEY
+    
    
