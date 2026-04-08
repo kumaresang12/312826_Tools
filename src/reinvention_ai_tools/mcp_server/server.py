@@ -20,6 +20,7 @@ from .services.auth import (
     is_auth_enabled,
     set_auth_context,
 )
+from reinvention_ai_tools.config import settings
 
 __version__ = "0.1.0"
 
@@ -99,7 +100,7 @@ class _KeycloakAuthMiddleware:
             try:
                 payload = authenticate_request(
                     auth_value or None,
-                    required_roles=["tools_executor", "tools_admin"],
+                    required_roles=settings.MCP_REQUIRED_ROLES,
                 )
                 # Extract raw token for downstream OBO exchange
                 raw_token = ""

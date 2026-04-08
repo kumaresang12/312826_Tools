@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     KEYCLOAK_JWKS_URL: str = ""
     VERIFY_TOKEN_SIGNATURE: bool = False
     MCP_AUTH_ENABLED: bool = False  # Set to False to disable JWT auth for MCP server
+    MCP_REQUIRED_ROLES: List[str] = ["manager"]
 
     # Export Settings
     EXPORT_RETENTION_DAYS: int = 90
