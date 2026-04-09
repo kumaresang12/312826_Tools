@@ -1,0 +1,183 @@
+sequenceDiagram
+    title Sequence Diagram 01 - Tool Invocation Flow (Canvas Backend → MCP-Tool Registry)
+    participant Hub as Canvas Backend /<br/>Integration Hub
+    participant HubAPI as Hub API Gateway
+    participant MCPServer as MCP-Tool Registry<br/>(FastMCP Server)
+    participant ToolExecutor as MCP-Tool Executor<br/>(Execution Engine)
+    participant SecuritySpine as Security Spine<br/>(Policy Engine)
+    participant ToolRegistry as MCP-Tool Registry DB<br/>(PostgreSQL)
+    participant IdempotencyCache as Idempotency Cache<br/>(Redis)
+    participant S3 as S3 Artifact Store<br/>(MinIO Temp Storage)
+    participant BackendAPI as Backend FastAPI<br/>(Artifact & Lineage)
+    participant EventBus as Event Bus<br/>(Kafka)
+
+    rect rgb(240, 248, 255)
+    Note over Hub,EventBus: Phase 1: Tool Invocation Request (from Canvas Backend)
+    
+    Hub->>HubAPI: Execute workflow step: invoke tool<br/>{step_id: "step_2", tool_id: "tools.rfp.parseProposal@1.0.0"}
+    HubAPI->>MCPServer: POST /mcp (JSON-RPC 2.0)<br/>{method: "tools/call", params: {name: tool_id,<br/>arguments: {ctx: {tenant_id, region,<br/>classification_context, idempotency_key, params}}}}
+    
+    Note over MCPServer: Keycloak Auth Middleware:<br/>Extract Authorization header (JWT)<br/>Validate token, verify roles:<br/>[manager]<br/>set_auth_context(payload, raw_token)
+    
+    Note over MCPServer: Auth is optional:<br/>controlled by MCP_AUTH_ENABLED flag.<br/>When disabled, placeholder context is used.
+    
+    MCPServer->>ToolExecutor: execute(ToolCall)
+
+    ToolExecutor->>IdempotencyCache: get_cached(SHA-256(tool_name + arguments))
+
+    alt Idempotency cache hit (Redis)
+        IdempotencyCache-->>ToolExecutor: Cached ToolResult
+        ToolExecutor-->>MCPServer: Return cached result
+        MCPServer-->>HubAPI: JSON-RPC result (cached)
+        HubAPI-->>Hub: Tool invocation successful (cached)
+    else Cache miss — proceed to execution
+        IdempotencyCache-->>ToolExecutor: None
+    end
+
+    ToolExecutor->>ToolExecutor: Resolve tool from in-memory registry
+
+    alt Tool not found in registry
+        ToolExecutor-->>MCPServer: ToolResult(success=false,<br/>error="Tool '{name}' not found")
+        MCPServer-->>HubAPI: JSON-RPC error response
+        HubAPI-->>Hub: Tool invocation failed
+    end
+    
+    ToolExecutor->>ToolExecutor: Validate input schema<br/>(jsonschema against tool.input_schema)
+    
+    Note over ToolExecutor: Build ExecutionContext from arguments.ctx:<br/>{tenant_id, region, classification_context,<br/>idempotency_key, trace_id, hub_run_id,<br/>auth_claims, params}
+    end
+
+    rect rgb(255, 248, 240)
+    Note over Hub,EventBus: Phase 2: Policy & Security Checks
+    
+    Note over ToolExecutor: ToolBase.execute() governance hooks:
+    
+    ToolExecutor->>SecuritySpine: POST /v1/policy/evaluate<br/>{tenant_id, classification, operation: "tool_invoke"}
+    
+    SecuritySpine->>SecuritySpine: Evaluate OPA policies<br/>- Tool allowed for tenant?<br/>- Classification level OK?<br/>- Budget limits?
+    
+    alt Policy denied
+        SecuritySpine-->>ToolExecutor: Policy decision: DENY<br/>{policy_decision_id, reason}
+        ToolExecutor->>EventBus: Publish: tool.invocation.denied
+        ToolExecutor-->>MCPServer: ToolResult(success=false, error=reason)
+        MCPServer-->>HubAPI: 403 Forbidden<br/>{policy_decision_id, reason}
+        HubAPI-->>Hub: Tool invocation denied (policy)
+    else Policy allowed
+        SecuritySpine-->>ToolExecutor: Policy decision: ALLOW<br/>{policy_decision_id}
+    end
+    end
+
+    rect rgb(240, 255, 240)
+    Note over Hub,EventBus: Phase 3: Tool Execution (within MCP-Tool Registry)
+    
+    ToolExecutor->>EventBus: Publish: tool.invoked<br/>{namespace, version, trace_id}
+    
+    Note over ToolExecutor: ToolBase.run(ctx) — Execute tool logic<br/>(e.g., parse RFP, extract requirements)<br/><br/>⏱️ Duration: 5-30 seconds<br/>🧠 Model: GPT-4 (if AI-powered tool)
+    
+    ToolExecutor->>ToolExecutor: Generate output artifact<br/>(e.g., structured proposal outline)
+    
+    ToolExecutor->>S3: PUT artifact to temp storage<br/>s3://artifacts-us-east/{tenant}/...
+    S3-->>ToolExecutor: Upload complete (bucket, key)
+
+    Note over ToolExecutor: Build ToolResult:<br/>{tool_id, tool_version, schema_version,<br/>artifact_refs, lineage_record_id,<br/>bucket, key, metrics}
+
+    ToolExecutor->>ToolExecutor: Validate output schema (jsonschema)
+
+    Note over ToolExecutor: Optional redactor.apply(payload,<br/>classification_context) for data masking
+    end
+
+    rect rgb(255, 240, 255)
+    Note over Hub,EventBus: Phase 4: Artifact & Lineage Creation (via Backend FastAPI)
+    
+    Note over ToolExecutor: ArtifactPersister hook fires when<br/>tool result has bucket + key
+
+    ToolExecutor->>BackendAPI: POST /v1/artifacts<br/>{idempotency_key, tenant_id, artifact_type,<br/>metadata: {title, description, format,<br/>created_by_tool, tool_version, run_id},<br/>classification, content_uri: "{bucket}/{key}",<br/>lineage_record_id, tags}
+
+    Note over BackendAPI: ArtifactService.create_artifact():<br/>1. Validate artifact_type & region<br/>2. Check tenant exists<br/>3. Check Redis idempotency cache
+
+    BackendAPI->>IdempotencyCache: Check artifact idempotency<br/>artifact:idempotency:{tenant_id}:{key}
+
+    alt Artifact already exists (idempotency hit)
+        IdempotencyCache-->>BackendAPI: Existing artifact_id
+        BackendAPI-->>ToolExecutor: ArtifactResponse (200, existing)
+    else New artifact
+        IdempotencyCache-->>BackendAPI: None
+
+        Note over BackendAPI: Build artifact_id:<br/>artifact://{tenant}/{type}/{slug}
+
+        BackendAPI->>S3: Copy temp file to versioned path<br/>{tenant}/{type}/{slug}/v1.0.0/{filename}
+        S3-->>BackendAPI: Copy complete + SHA-256 hash
+
+        Note over BackendAPI: Create LineageRecord:<br/>{lineage_record_id, artifact_id (nullable),<br/>tool_id, tool_version, tenant_id, record_hash}
+
+        BackendAPI->>ToolRegistry: INSERT lineage_records → artifacts → artifact_versions<br/>(single transaction commit, then backfill artifact_id on lineage)
+        ToolRegistry-->>BackendAPI: Records committed
+
+        BackendAPI->>IdempotencyCache: SET artifact idempotency cache<br/>(TTL=3600s)
+
+        BackendAPI->>S3: DELETE temp file (best-effort)
+
+        BackendAPI-->>ToolExecutor: ArtifactResponse<br/>{artifact_id, version, storage_uri,<br/>content_hash, lineage_record_id}
+    end
+    
+    Note over ToolExecutor: Update ToolResult with persisted data:<br/>- lineage_record_id from backend<br/>- bucket/key pointing to permanent path<br/>- artifact_refs updated with download_url
+    end
+
+    rect rgb(255, 255, 224)
+    Note over Hub,EventBus: Phase 5: Response & Event Emission
+    
+    ToolExecutor->>EventBus: Publish: tool.completed<br/>{namespace, version}
+
+    ToolExecutor->>IdempotencyCache: cache(tool_result, TTL=3600s)
+
+    ToolExecutor-->>MCPServer: ToolResult<br/>{tool_id, tool_version, schema_version,<br/>artifact_refs, lineage_record_id,<br/>bucket, key, metrics}
+    
+    MCPServer-->>HubAPI: JSON-RPC 200 OK<br/>{content: [{type: "text", text: "{ToolResult JSON}"}]}
+    HubAPI-->>Hub: Tool invocation successful<br/>(store artifact_refs in workflow state)
+    end
+
+    rect rgb(255, 240, 240)
+    Note over Hub,EventBus: Error Path: Tool Execution Failed
+    
+    alt Tool execution failed (exception in tool.run)
+        ToolExecutor->>ToolExecutor: Execution error<br/>(e.g., invalid input, model timeout)
+        ToolExecutor-->>MCPServer: ToolResult(success=false,<br/>error=error_message, duration_ms)
+        MCPServer-->>HubAPI: JSON-RPC error response
+        HubAPI-->>Hub: Tool invocation failed
+    end
+
+    alt Artifact persistence failed
+        BackendAPI->>BackendAPI: Rollback DB transaction
+        BackendAPI->>IdempotencyCache: DELETE cache key
+        BackendAPI->>S3: DELETE copied artifact (best-effort)
+        BackendAPI-->>ToolExecutor: Exception raised
+        ToolExecutor-->>MCPServer: ToolResult(success=false,<br/>error="artifact_persistence_failed")
+        MCPServer-->>HubAPI: JSON-RPC error response
+        HubAPI-->>Hub: Tool invocation failed<br/>(no partial result returned)
+    end
+    end
+
+    %% ================================================================
+    %% Key Design Notes:
+    %% ================================================================
+    %% 1. Idempotency: Implemented at TWO levels:
+    %%    - MCP level: Redis cache keyed by SHA-256(tool_name + arguments), TTL 3600s
+    %%    - Artifact level: Redis cache keyed by tenant_id + idempotency_key, TTL 3600s
+    %% 2. Schema Validation: Input/output validated via jsonschema at MCP-Tool Executor level
+    %% 3. Authentication: Keycloak JWT via ASGI middleware (optional, MCP_AUTH_ENABLED flag)
+    %%    Required roles: manager
+    %% 4. Policy Enforcement: OPA policies evaluated before execution (via ToolBase hooks)
+    %%    OPA_URL configured; security_spine_client.py is TODO placeholder
+    %% 5. Event-Driven: tool.invoked / tool.completed events via ToolBase hooks
+    %%    Kafka configured (KAFKA_BOOTSTRAP_SERVERS) but event bus is TODO placeholder
+    %% 6. Tool Registry: In-memory registry in MCP server loaded from PostgreSQL tool_registry table
+    %% 7. Artifact Persistence: MCP ToolBase calls Backend FastAPI POST /v1/artifacts
+    %%    via DefaultArtifactPersister (HTTP call from MCP → Backend)
+    %% 8. Lineage: Created inline in Backend during artifact persistence
+    %%    LineageRecord inserted in same transaction as Artifact + ArtifactVersion
+    %% 9. Storage: MinIO (S3-compatible), temp files copied to versioned paths
+    %%    Bucket: artifacts-us-east, path: {tenant}/{type}/{slug}/v{version}/{filename}
+    %% 10. MCP Protocol: FastMCP server, JSON-RPC 2.0 over HTTP POST /mcp
+    %% 11. Async Processing: Tool execution is synchronous (wait for result)
+    %% 12. Artifact persistence failure is FATAL: no result returned to caller
+    %% ================================================================
