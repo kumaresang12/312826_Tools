@@ -23,6 +23,7 @@ on:
           - devops15
           - dev01
           - demo01
+          - uat01
         default: "devops11"
       deploy:
         description: "Deploy to Kubernetes after build"
@@ -91,6 +92,7 @@ jobs:
       # The reusable workflow resolves these from /{environment}/... and substitutes
       # placeholders in manifests via envsubst.
       ssm-parameters: |
+        ENVIRONMENT_URL=/riai/environment/base_url
         LITELLM_DB_URL=/riai/litellm/host
         DEFAULT_LITELLM_PROXY_URL=/riai/litellm/url
         MINIO_ENDPOINT=/riai/minio/api_subdomain
