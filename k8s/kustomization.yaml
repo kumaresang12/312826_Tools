@@ -11,3 +11,8 @@ resources:
   - deployment.yaml
   - service.yaml
   - ingress.yaml
+
+images:
+  - name: reinvention-ai/tools-api
+    newName: reinvention-ai/tools-api
+    newTag: latest
