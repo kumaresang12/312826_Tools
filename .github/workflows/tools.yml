@@ -114,8 +114,6 @@ jobs:
         KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
         KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
         KEYCLOAK_CLIENT_SECRET=/riai/tools/keycloak/backend_client_secret
-        EXPECTED_AUDIENCE=/riai/canvas/keycloak/backend_client_id
-        KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
 
       # Preview deployment without applying resources when true.
       dry-run: ${{ inputs.dry-run }}
