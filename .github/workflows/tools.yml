@@ -23,7 +23,6 @@ on:
           - devops15
           - dev01
           - demo01
-          - uat01
         default: "devops11"
       deploy:
         description: "Deploy to Kubernetes after build"
@@ -92,7 +91,6 @@ jobs:
       # The reusable workflow resolves these from /{environment}/... and substitutes
       # placeholders in manifests via envsubst.
       ssm-parameters: |
-        ENVIRONMENT_URL=/riai/environment/base_url
         LITELLM_DB_URL=/riai/litellm/host
         DEFAULT_LITELLM_PROXY_URL=/riai/litellm/url
         MINIO_ENDPOINT=/riai/minio/api_subdomain
@@ -110,16 +108,13 @@ jobs:
         LLM_API_KEY=/riai/litellm/keys/key-tools-tenant1
         KEYCLOAK_URL=/riai/canvas/keycloak/url
         REALM=/riai/canvas/keycloak/realm
+        KEYCLOAK_CLIENT_ID=/riai/canvas/keycloak/backend_client_id
+        KEYCLOAK_CLIENT_SECRET=/riai/canvas/keycloak/backend_client_secret
         EXPECTED_AUDIENCE=/riai/canvas/keycloak/backend_client_id
         KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
-        KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
-        KEYCLOAK_CLIENT_SECRET=/riai/tools/keycloak/backend_client_secret
 
       # Preview deployment without applying resources when true.
-      dry-run: ${{ inputs.dry-run }} 
-    
-   
-        
+      dry-run: ${{ inputs.dry-run }}
 
   # ============================================
   # JOB: BUILD AND DEPLOY TOOLS MCP SERVER
@@ -183,10 +178,11 @@ jobs:
         LLM_API_KEY=/riai/litellm/keys/key-tools-tenant1
         KEYCLOAK_URL=/riai/canvas/keycloak/url
         REALM=/riai/canvas/keycloak/realm
+        KEYCLOAK_CLIENT_ID=/riai/canvas/keycloak/backend_client_id
+        KEYCLOAK_CLIENT_SECRET=/riai/canvas/keycloak/backend_client_secret
         EXPECTED_AUDIENCE=/riai/canvas/keycloak/backend_client_id
         KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
-        KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
-        KEYCLOAK_CLIENT_SECRET=/riai/tools/keycloak/backend_client_secret
+        ANTHROPIC_API_KEY=/riai/litellm/antropic_api_key
+        ANTHROPIC_ENDPOINT_URL=/riai/litellm/antropic_endpoint_url
       # Preview deployment without applying resources when true.
-      dry-run: ${{ inputs.dry-run }}    
-   
+      dry-run: ${{ inputs.dry-run }}
