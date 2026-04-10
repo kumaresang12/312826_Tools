@@ -110,6 +110,8 @@ jobs:
         LLM_API_KEY=/riai/litellm/keys/key-tools-tenant1
         KEYCLOAK_URL=/riai/canvas/keycloak/url
         REALM=/riai/canvas/keycloak/realm
+        EXPECTED_AUDIENCE=/riai/canvas/keycloak/backend_client_id
+        KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
         KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
         KEYCLOAK_CLIENT_SECRET=/riai/tools/keycloak/backend_client_secret
         EXPECTED_AUDIENCE=/riai/canvas/keycloak/backend_client_id
@@ -180,10 +182,10 @@ jobs:
         LLM_API_KEY=/riai/litellm/keys/key-tools-tenant1
         KEYCLOAK_URL=/riai/canvas/keycloak/url
         REALM=/riai/canvas/keycloak/realm
-        KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
-        KEYCLOAK_CLIENT_SECRET=/riai/tools/keycloak/backend_client_secret
         EXPECTED_AUDIENCE=/riai/canvas/keycloak/backend_client_id
         KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
+        KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
+        KEYCLOAK_CLIENT_SECRET=/riai/tools/keycloak/backend_client_secret
         ANTHROPIC_API_KEY=/riai/litellm/antropic_api_key
         ANTHROPIC_ENDPOINT_URL=/riai/litellm/antropic_endpoint_url
       # Preview deployment without applying resources when true.
