@@ -125,6 +125,12 @@ def decode_token(token: str) -> Dict[str, Any]:
                 },
             )
         return payload
+    except jwt.InvalidAudienceError:
+        raise AuthenticationError(
+            403,
+            "invalid_audience",
+            "Token audience does not match expected audience",
+        )
     except jwt.ExpiredSignatureError:
         raise AuthenticationError(401, "token_expired", "Access token has expired")
     except jwt.InvalidTokenError as exc:

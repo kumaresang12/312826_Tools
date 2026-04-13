@@ -2,6 +2,7 @@
 FastAPI application entry point
 """
 
+import asyncio
 import os
 
 from fastapi import FastAPI, Request
@@ -60,17 +61,18 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             request.state.user = {"sub": "anonymous", "auth_disabled": True}
             return await call_next(request)
 
-        # Extract Bearer token
+        # Extract Bearer token — accept any casing of the scheme (RFC 7235 is case-insensitive)
         auth_header = request.headers.get("authorization", "")
-        if not auth_header.startswith("Bearer "):
+        parts = auth_header.split()
+        if len(parts) != 2 or parts[0].lower() != "bearer":
             return JSONResponse(
                 status_code=401,
                 content={"error": "unauthorized", "message": "Missing or invalid Authorization header"},
             )
 
-        token = auth_header[7:]  # strip "Bearer "
+        token = parts[1]
         try:
-            payload = decode_token(token)
+            payload = await asyncio.to_thread(decode_token, token)
             validate_audience(payload)
             validate_roles(payload, settings.BACKEND_REQUIRED_ROLES)
         except AuthenticationError as exc:
@@ -110,6 +112,11 @@ def custom_openapi():
         }
     }
     openapi_schema["security"] = [{"BearerAuth": []}]
+    for path, path_item in openapi_schema.get("paths", {}).items():
+        if path in _PUBLIC_PATHS:
+            for operation in path_item.values():
+                if isinstance(operation, dict):
+                    operation["security"] = []
     app.openapi_schema = openapi_schema
     return openapi_schema
 
