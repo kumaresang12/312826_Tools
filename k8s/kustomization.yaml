@@ -8,6 +8,5 @@ resources:
   - secrets.yaml
   - external-services/redis.yaml
   - external-services/minio.yaml
-  - deployment.yaml
   - service.yaml
   - ingress.yaml
