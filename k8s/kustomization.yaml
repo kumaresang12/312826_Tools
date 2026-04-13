@@ -5,8 +5,4 @@ resources:
   - namespace.yaml
   - serviceaccount.yaml
   - configmap.yaml
-  - secrets.yaml
-  - external-services/redis.yaml
-  - external-services/minio.yaml
-  - service.yaml
-  - ingress.yaml
+  
