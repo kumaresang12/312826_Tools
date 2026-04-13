@@ -118,7 +118,8 @@ class DefaultArtifactPersister:
             # print(f"Subject token (truncated): {subject_token[:20]}...")  # Debug log (don't print full token in real logs)
             # backend_token = exchange_token(subject_token, self._backend_audience)
             # print(f"Exchanged token for backend API access: {backend_token[:20]}...")  # Debug log (don't print full token in real logs)
-            headers = {"Authorization": f"Bearer {get_auth_token()}"}
+            _token = get_auth_token()
+            headers = {"Authorization": f"Bearer {_token}"} if _token else {}
 
             async with httpx.AsyncClient(timeout=self._timeout, limits=self._limits) as client:
                 response = await client.post(url, params=params, json=version_payload, headers=headers)

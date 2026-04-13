@@ -830,15 +830,11 @@ class ArtifactService:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={
-                    "error": {
-                        "code": "EXPORT_DENIED",
-                        "message": f"Export format '{request.format}' not allowed for artifact type '{artifact_type}'",
-                        "details": {
-                            "artifact_type": artifact_type,
-                            "requested_format": request.format,
-                            "allowed_formats": [f.value for f in available_formats],
-                        },
-                    }
+                    "code": "EXPORT_DENIED",
+                    "message": f"Export format '{request.format}' not allowed for artifact type '{artifact_type}'",
+                    "artifact_type": artifact_type,
+                    "requested_format": request.format,
+                    "allowed_formats": [f.value for f in available_formats],
                 },
             )
 
@@ -860,6 +856,14 @@ class ArtifactService:
             key=artifact.storage_uri,
             expires_seconds=expires_seconds,
         )
+        if signed_url is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail={
+                    "code": "EXPORT_FAILED",
+                    "message": "Failed to generate signed download URL for artifact",
+                },
+            )
 
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_seconds)
 
