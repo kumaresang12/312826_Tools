@@ -98,7 +98,7 @@ jobs:
         MINIO_ENDPOINT=/riai/minio/api_subdomain
         MINIO_PUBLIC_ENDPOINT=/riai/minio/api_subdomain
         MILVUS_URL=/riai/milvus/endpoint
-        REDIS_HOST=/riai/redis/host
+        REDIS_HOST=/riai/redis/url
         DB_HOST=/riai/aurora/cluster_endpoint
         DB_NAME=/riai/aurora/database_name
         DB_USER=/riai/aurora/master_username
