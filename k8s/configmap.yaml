@@ -30,7 +30,7 @@ data:
   # Redis - host substituted from SSM during deployment
   # SSM path: /riai/redis/host
   # ==========================================================================
-  REDIS_URL: 'redis://${REDIS_HOST}:6379/0'
+  REDIS_URL: '{REDIS_HOST}'
 
   # ==========================================================================
   # MinIO - endpoint substituted from SSM during deployment
