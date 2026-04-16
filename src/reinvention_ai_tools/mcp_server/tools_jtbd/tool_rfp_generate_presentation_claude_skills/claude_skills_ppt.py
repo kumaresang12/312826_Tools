@@ -333,7 +333,7 @@ class ClaudeSkillsPresentationParams(BaseModel):
         description="LLM sampling temperature.",
     )
     max_tokens: int = Field(
-        default=4096,
+        default=16384,
         description="Max LLM output tokens.",
     )
     custom_skill_id: str | None = Field(
@@ -403,7 +403,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
 
         model_env = os.getenv("ANTHROPIC_FOUNDRY_MODEL") or os.getenv("CLAUDE_FOUNDRY_MODEL") or ""
         temperature = float(params.get("temperature", 0.4))
-        max_tokens = int(params.get("max_tokens", 4096))
+        max_tokens = int(params.get("max_tokens", 16384))
         custom_skill_id = str(params.get("custom_skill_id") or os.getenv("CLAUDE_CUSTOM_SKILL_ID") or "").strip()
         custom_skill_version = str(params.get("custom_skill_version") or "latest").strip() or "latest"
 

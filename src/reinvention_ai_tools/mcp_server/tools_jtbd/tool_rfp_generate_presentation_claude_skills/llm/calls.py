@@ -350,12 +350,33 @@ async def generate_ppt_with_skills(
 
     # ── Continuation loop (streaming) ────────────────────────────────
     continuation_count = 0
+    max_tokens_retries = 0
+    _MAX_TOKEN_RETRIES = 2
+    _MAX_PAUSE_TURN_CONTINUATIONS = 8
     while getattr(response, "stop_reason", None) in {"pause_turn", "max_tokens"}:
-        if continuation_count >= 8:
+        stop_reason = getattr(response, "stop_reason", None)
+
+        if stop_reason == "max_tokens":
+            max_tokens_retries += 1
+            if max_tokens_retries > _MAX_TOKEN_RETRIES:
+                logger.warning(
+                    "ppt_skills_max_token_retries_exhausted",
+                    retries=max_tokens_retries - 1,
+                    hint="Increase max_tokens or reduce prompt size",
+                )
+                break
+            # Bump token budget on retry to avoid hitting the same ceiling
+            max_tokens = min(max_tokens * 2, 32_768)
+            logger.info(
+                "ppt_skills_max_tokens_retry",
+                retry=max_tokens_retries,
+                new_max_tokens=max_tokens,
+            )
+
+        if continuation_count >= _MAX_PAUSE_TURN_CONTINUATIONS:
             logger.warning("ppt_skills_max_continuations_reached", count=continuation_count)
             break
         continuation_count += 1
-        stop_reason = getattr(response, "stop_reason", None)
         logger.info(
             "ppt_skills_continuation",
             iteration=continuation_count,
