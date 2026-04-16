@@ -692,3 +692,274 @@ class TestArtifactServiceSoftDelete:
         assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
         assert "legal hold" in str(exc_info.value.detail).lower()
         mock_db.commit.assert_not_called()
+
+
+class TestArtifactServiceExport:
+    """Test suite for ArtifactService.export_artifact method."""
+
+
+    def _make_artifact(self, artifact_type: str = "document", classification: str = "Internal") -> object:
+        artifact = create_test_artifact_model(
+            artifact_id=f"artifact://test-tenant/{artifact_type}/test-file-abc123",
+            tenant_id="test-tenant",
+            artifact_type=artifact_type,
+            classification=classification,
+            storage_uri=f"test-tenant/{artifact_type}/test-file.md",
+            size_bytes=4096,
+        )
+        return artifact
+
+    def _make_export_request(self, fmt: str = "pdf", version: str | None = None, watermark: bool = True):
+        from src.reinvention_ai_tools.backend.schemas.export_schemas import ExportRequest, ExportFormat, ExportOptions
+        return ExportRequest(
+            format=ExportFormat(fmt),
+            version=version,
+            options=ExportOptions(watermark=watermark),
+        )
+
+    # ------------------------------------------------------------------ format allowlist
+
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.build_download_url')
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service._resolve_bucket')
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.AsyncSessionLocal')
+    @pytest.mark.asyncio
+    async def test_export_allowed_format_returns_response(
+        self, mock_session_class, mock_resolve_bucket, mock_build_url
+    ):
+        """An allowed format for a document artifact returns a successful ExportResponse."""
+        mock_db = create_mock_async_session()
+        ctx = AsyncMock()
+        ctx.__aenter__.return_value = mock_db
+        ctx.__aexit__.return_value = None
+        mock_session_class.return_value = ctx
+
+        test_artifact = self._make_artifact(artifact_type="document")
+        mock_result = AsyncMock()
+        mock_result.scalars.return_value.first.return_value = test_artifact
+        mock_db.execute.return_value = mock_result
+
+        mock_resolve_bucket.return_value = "test-bucket"
+        mock_build_url.return_value = "https://example.com/signed-url"
+
+        service = ArtifactService()
+        result = await service.export_artifact(
+            artifact_id=test_artifact.artifact_id,
+            tenant_id="test-tenant",
+            request=self._make_export_request(fmt="pdf"),
+        )
+
+        assert result.signed_url == "https://example.com/signed-url"
+        assert result.artifact_id == test_artifact.artifact_id
+        from src.reinvention_ai_tools.backend.schemas.export_schemas import ExportFormat
+        assert result.format == ExportFormat.PDF
+
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.AsyncSessionLocal')
+    @pytest.mark.asyncio
+    async def test_export_denied_format_raises_403(self, mock_session_class):
+        """A format not in the allowlist for the artifact type raises HTTP 403 EXPORT_DENIED."""
+        mock_db = create_mock_async_session()
+        ctx = AsyncMock()
+        ctx.__aenter__.return_value = mock_db
+        ctx.__aexit__.return_value = None
+        mock_session_class.return_value = ctx
+
+        # document allows pdf/markdown; json is not allowed
+        test_artifact = self._make_artifact(artifact_type="document")
+        mock_result = AsyncMock()
+        mock_result.scalars.return_value.first.return_value = test_artifact
+        mock_db.execute.return_value = mock_result
+
+        service = ArtifactService()
+        with pytest.raises(HTTPException) as exc_info:
+            await service.export_artifact(
+                artifact_id=test_artifact.artifact_id,
+                tenant_id="test-tenant",
+                request=self._make_export_request(fmt="json"),
+            )
+
+        assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
+        detail = exc_info.value.detail
+        assert detail["code"] == "EXPORT_DENIED"
+        assert "json" in detail["message"]
+        assert detail["artifact_type"] == "document"
+        assert "requested_format" in detail
+        assert "allowed_formats" in detail
+
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.AsyncSessionLocal')
+    @pytest.mark.asyncio
+    async def test_export_denied_format_does_not_use_nested_error_key(self, mock_session_class):
+        """The 403 detail must NOT be wrapped under an 'error' key (shape consistency check)."""
+        mock_db = create_mock_async_session()
+        ctx = AsyncMock()
+        ctx.__aenter__.return_value = mock_db
+        ctx.__aexit__.return_value = None
+        mock_session_class.return_value = ctx
+
+        test_artifact = self._make_artifact(artifact_type="manifest")  # allows json/yaml
+        mock_result = AsyncMock()
+        mock_result.scalars.return_value.first.return_value = test_artifact
+        mock_db.execute.return_value = mock_result
+
+        service = ArtifactService()
+        with pytest.raises(HTTPException) as exc_info:
+            await service.export_artifact(
+                artifact_id=test_artifact.artifact_id,
+                tenant_id="test-tenant",
+                request=self._make_export_request(fmt="csv"),
+            )
+
+        detail = exc_info.value.detail
+        # Top-level keys should be code/message/…, not a nested {"error": {...}}
+        assert "error" not in detail, (
+            "detail must not nest payload under 'error' key – use flat structure"
+        )
+        assert "code" in detail
+
+    # ------------------------------------------------------------------ watermark behavior
+
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.build_download_url')
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service._resolve_bucket')
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.AsyncSessionLocal')
+    @pytest.mark.asyncio
+    async def test_export_watermark_forced_for_confidential(
+        self, mock_session_class, mock_resolve_bucket, mock_build_url
+    ):
+        """watermark_applied must be True for Confidential artifacts regardless of options."""
+        mock_db = create_mock_async_session()
+        ctx = AsyncMock()
+        ctx.__aenter__.return_value = mock_db
+        ctx.__aexit__.return_value = None
+        mock_session_class.return_value = ctx
+
+        confidential_artifact = self._make_artifact(
+            artifact_type="document", classification="Confidential"
+        )
+        mock_result = AsyncMock()
+        mock_result.scalars.return_value.first.return_value = confidential_artifact
+        mock_db.execute.return_value = mock_result
+
+        mock_resolve_bucket.return_value = "test-bucket"
+        mock_build_url.return_value = "https://example.com/signed-url"
+
+        service = ArtifactService()
+        result = await service.export_artifact(
+            artifact_id=confidential_artifact.artifact_id,
+            tenant_id="test-tenant",
+            request=self._make_export_request(fmt="pdf", watermark=False),
+        )
+
+        assert result.watermark_applied is True
+
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.build_download_url')
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service._resolve_bucket')
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.AsyncSessionLocal')
+    @pytest.mark.asyncio
+    async def test_export_watermark_forced_for_restricted(
+        self, mock_session_class, mock_resolve_bucket, mock_build_url
+    ):
+        """watermark_applied must be True for Restricted artifacts regardless of options."""
+        mock_db = create_mock_async_session()
+        ctx = AsyncMock()
+        ctx.__aenter__.return_value = mock_db
+        ctx.__aexit__.return_value = None
+        mock_session_class.return_value = ctx
+
+        restricted_artifact = self._make_artifact(
+            artifact_type="document", classification="Restricted"
+        )
+        mock_result = AsyncMock()
+        mock_result.scalars.return_value.first.return_value = restricted_artifact
+        mock_db.execute.return_value = mock_result
+
+        mock_resolve_bucket.return_value = "test-bucket"
+        mock_build_url.return_value = "https://example.com/signed-url"
+
+        service = ArtifactService()
+        result = await service.export_artifact(
+            artifact_id=restricted_artifact.artifact_id,
+            tenant_id="test-tenant",
+            request=self._make_export_request(fmt="pdf", watermark=False),
+        )
+
+        assert result.watermark_applied is True
+
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.build_download_url')
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service._resolve_bucket')
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.AsyncSessionLocal')
+    @pytest.mark.asyncio
+    async def test_export_watermark_follows_options_for_internal(
+        self, mock_session_class, mock_resolve_bucket, mock_build_url
+    ):
+        """For non-sensitive classifications, watermark_applied follows the request options."""
+        mock_db = create_mock_async_session()
+        ctx = AsyncMock()
+        ctx.__aenter__.return_value = mock_db
+        ctx.__aexit__.return_value = None
+        mock_session_class.return_value = ctx
+
+        internal_artifact = self._make_artifact(
+            artifact_type="document", classification="Internal"
+        )
+        mock_result = AsyncMock()
+        mock_result.scalars.return_value.first.return_value = internal_artifact
+        mock_db.execute.return_value = mock_result
+
+        mock_resolve_bucket.return_value = "test-bucket"
+        mock_build_url.return_value = "https://example.com/signed-url"
+
+        service = ArtifactService()
+
+        result_with = await service.export_artifact(
+            artifact_id=internal_artifact.artifact_id,
+            tenant_id="test-tenant",
+            request=self._make_export_request(fmt="pdf", watermark=True),
+        )
+        assert result_with.watermark_applied is True
+
+        mock_result2 = AsyncMock()
+        mock_result2.scalars.return_value.first.return_value = internal_artifact
+        mock_db.execute.return_value = mock_result2
+
+        result_without = await service.export_artifact(
+            artifact_id=internal_artifact.artifact_id,
+            tenant_id="test-tenant",
+            request=self._make_export_request(fmt="pdf", watermark=False),
+        )
+        assert result_without.watermark_applied is False
+
+    # ------------------------------------------------------------------ build_download_url failure
+
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.build_download_url')
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service._resolve_bucket')
+    @patch('src.reinvention_ai_tools.backend.services.artifact_service.AsyncSessionLocal')
+    @pytest.mark.asyncio
+    async def test_export_raises_500_when_signed_url_is_none(
+        self, mock_session_class, mock_resolve_bucket, mock_build_url
+    ):
+        """When build_download_url returns None the service must raise HTTP 500 EXPORT_FAILED."""
+        mock_db = create_mock_async_session()
+        ctx = AsyncMock()
+        ctx.__aenter__.return_value = mock_db
+        ctx.__aexit__.return_value = None
+        mock_session_class.return_value = ctx
+
+        test_artifact = self._make_artifact(artifact_type="document")
+        mock_result = AsyncMock()
+        mock_result.scalars.return_value.first.return_value = test_artifact
+        mock_db.execute.return_value = mock_result
+
+        mock_resolve_bucket.return_value = "test-bucket"
+        mock_build_url.return_value = None  # simulate presign failure
+
+        service = ArtifactService()
+        with pytest.raises(HTTPException) as exc_info:
+            await service.export_artifact(
+                artifact_id=test_artifact.artifact_id,
+                tenant_id="test-tenant",
+                request=self._make_export_request(fmt="pdf"),
+            )
+
+        assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        detail = exc_info.value.detail
+        assert detail["code"] == "EXPORT_FAILED"
+        assert "signed" in detail["message"].lower() or "url" in detail["message"].lower()
