@@ -384,7 +384,7 @@ def _extract_document_evidence_from_bytes(
         "source_type": "document_upload",
         "source_id": source_id,
         "modality": modality,
-        "raw_text": raw_text[:6000],
+        "raw_text": raw_text[:12000],
         "structured_data": structured,
         "confidence": 0.8 if raw_text else 0.5,
         "citations": [{"document_upload": filename, "source_id": source_id}],

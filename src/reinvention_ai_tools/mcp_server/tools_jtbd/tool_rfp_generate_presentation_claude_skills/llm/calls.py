@@ -11,7 +11,7 @@ import structlog
 from pathlib import Path
 import httpx
 
-from .prompts import EVIDENCE_STRUCTURING_SYSTEM, PPT_SKILLS_SYSTEM
+from .prompts import CONTEXT_EXTRACTION_SYSTEM, EVIDENCE_STRUCTURING_SYSTEM, PPT_SKILLS_SYSTEM
 
 logger = structlog.get_logger(__name__)
 
@@ -19,7 +19,9 @@ ANTHROPIC_VERSION = "2023-06-01"
 SKILLS_BETA = "skills-2025-10-02"
 CODE_EXEC_BETA = "code-execution-2025-08-25"
 FILES_BETA = "files-api-2025-04-14"
-TOOLS = [{"type": "code_execution_20250825", "name": "code_execution"}]
+# code_execution is only added when explicitly needed (e.g. data analysis uploads)
+CODE_EXECUTION_TOOL = {"type": "code_execution_20250825", "name": "code_execution"}
+TOOLS: list[dict[str, str]] = []  # default: no extra tools
 
 try:
     import boto3
@@ -286,6 +288,56 @@ async def build_structured_context_with_llm(
         return None
 
 
+async def extract_context_with_llm(
+    *,
+    prompt_text: str,
+    model: str | None,
+    temperature: float,
+    max_tokens: int,
+) -> str:
+    """Use the Foundry LLM to extract a concise executive briefing from evidence.
+
+    Unlike build_structured_context_with_llm (which returns JSON), this returns
+    a plain-text briefing that can be passed directly to Claude Skills for PPT
+    generation, keeping the Skills prompt small.
+    """
+    client = await _foundry_client()
+    resolved_model = _resolve_foundry_model()
+
+    logger.info(
+        "context_extraction_llm_start",
+        model=resolved_model,
+        prompt_len=len(prompt_text),
+        max_tokens=max_tokens,
+    )
+
+    collected_text: list[str] = []
+    try:
+        async with client.messages.stream(
+            model=resolved_model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            system=CONTEXT_EXTRACTION_SYSTEM,
+            messages=[{"role": "user", "content": prompt_text}],
+        ) as stream:
+            async for text in stream.text_stream:
+                collected_text.append(text)
+    except Exception as exc:
+        logger.error(
+            "context_extraction_llm_stream_error",
+            error=str(exc),
+            error_type=type(exc).__name__,
+        )
+        raise
+
+    raw_text = "".join(collected_text)
+    logger.info(
+        "context_extraction_llm_done",
+        response_len=len(raw_text),
+    )
+    return raw_text.strip()
+
+
 async def generate_ppt_with_skills(
     *,
     prompt_text: str,
@@ -293,11 +345,15 @@ async def generate_ppt_with_skills(
     max_tokens: int,
     skills: list[dict[str, str]] | None = None,
     container_uploads: list[str] | None = None,
+    tools: list[dict[str, str]] | None = None,
 ) -> tuple[bytes, str]:
     client = await _foundry_client()
     resolved_model = _resolve_foundry_model()
     if not skills:
         skills = [{"type": "anthropic", "skill_id": "pptx", "version": "latest"}]
+
+    # Only include tools that were explicitly requested
+    resolved_tools = tools if tools else TOOLS
 
     content_blocks: list[dict[str, Any]] = [{"type": "text", "text": prompt_text}]
     for file_id in container_uploads or []:
@@ -319,6 +375,12 @@ async def generate_ppt_with_skills(
         messages_client=client_label,
     )
 
+    # code_execution is mandatory when using container/skills (API requirement).
+    # Always include it in tools and betas.
+    all_tools = list(resolved_tools) if resolved_tools else []
+    if not any(t.get("name") == "code_execution" for t in all_tools):
+        all_tools.insert(0, CODE_EXECUTION_TOOL)
+
     call_kwargs: dict[str, Any] = dict(
         model=resolved_model,
         max_tokens=max_tokens,
@@ -326,7 +388,7 @@ async def generate_ppt_with_skills(
         container=container_payload,
         system=PPT_SKILLS_SYSTEM,
         messages=messages,
-        tools=TOOLS,
+        tools=all_tools,
     )
     if beta_messages:
         call_kwargs["betas"] = [CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA]
@@ -402,7 +464,7 @@ async def generate_ppt_with_skills(
             container={"id": response.container.id, "skills": skills},
             system=PPT_SKILLS_SYSTEM,
             messages=messages,
-            tools=TOOLS,
+            tools=all_tools,
         )
         if beta_messages:
             cont_kwargs["betas"] = [CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA]

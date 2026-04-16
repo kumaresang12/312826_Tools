@@ -374,6 +374,9 @@ def run_server(
                 Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),
                 Middleware(_KeycloakAuthMiddleware, mcp_path=path),
             ],
+            "uvicorn_config": {
+                "timeout_keep_alive": 900,
+            },
         }
         if host:
             kwargs["host"] = host
