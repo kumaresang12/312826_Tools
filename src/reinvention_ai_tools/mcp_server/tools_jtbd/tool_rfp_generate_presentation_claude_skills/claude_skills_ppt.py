@@ -40,14 +40,6 @@ _INPUT_SCHEMA, _OUTPUT_SCHEMA, _ERROR_SCHEMA = load_schemas_from_folder(
     "tools.rfp.generatePresentationClaudeSkills"
 )
 
-_METRICS_REQUIRED_KEYS = (
-    "processing_status",
-    "final_output_type",
-    "source_counts",
-    "model_policy",
-    "coverage_report",
-)
-
 
 def _make_timestamp_suffix() -> str:
     return datetime.now(timezone.utc).strftime("%d%m%Y_%H%M%S")
@@ -193,65 +185,6 @@ def _enforce_citations_on_structured_context(
     return structured
 
 
-def _normalize_ppt_payload(
-    payload: list[dict[str, Any]] | None,
-) -> tuple[list[dict[str, Any]], int]:
-    normalized: list[dict[str, Any]] = []
-    inferred_count = 0
-    for slide in payload or []:
-        if not isinstance(slide, dict):
-            continue
-        slide_type = str(slide.get("type") or "bullet_standard").strip() or "bullet_standard"
-        header = cs._sanitize_header(slide.get("header") or "Slide")
-        bullets_raw = slide.get("bullets") or []
-        bullets: list[str] = []
-        for bullet in bullets_raw if isinstance(bullets_raw, list) else [bullets_raw]:
-            if isinstance(bullet, dict):
-                text = str(bullet.get("text", "")).strip()
-                citations = bullet.get("citations") if isinstance(bullet.get("citations"), list) else []
-                inferred = bool(bullet.get("inferred")) or not citations
-            else:
-                text = str(bullet or "").strip()
-                inferred = True
-            if not text:
-                continue
-            if inferred and not text.lower().startswith("<inferred>"):
-                text = f"<inferred> {text}"
-                inferred_count += 1
-            bullets.append(text)
-        normalized.append(
-            {
-                "type": slide_type,
-                "header": header,
-                "bullets": bullets,
-            }
-        )
-    return normalized, inferred_count
-
-
-def _fallback_ppt_payload(structured_context: dict[str, Any]) -> list[dict[str, Any]]:
-    payload: list[dict[str, Any]] = []
-    topics = structured_context.get("slide_topics") if isinstance(structured_context, dict) else None
-    if isinstance(topics, list):
-        for topic in topics[:12]:
-            if not isinstance(topic, dict):
-                continue
-            title = str(topic.get("title") or "Slide")
-            bullets = topic.get("bullets") or []
-            bullet_items = []
-            for b in bullets[:6]:
-                if not isinstance(b, dict):
-                    continue
-                text = str(b.get("text", "")).strip()
-                inferred = bool(b.get("inferred"))
-                if inferred and text and not text.lower().startswith("<inferred>"):
-                    text = f"<inferred> {text}"
-                if text:
-                    bullet_items.append(text)
-            payload.append({"type": "bullet_standard", "header": title, "bullets": bullet_items})
-    return payload
-
-
 async def _fetch_url_bytes(url: str) -> tuple[bytes, str, str]:
     """Fetch bytes from URL or MinIO bucket/key. Returns (content, filename, content_type)."""
     minio_path = cs._parse_minio_path(url)
@@ -262,8 +195,9 @@ async def _fetch_url_bytes(url: str) -> tuple[bytes, str, str]:
         content_type = cs._content_type_from_filename(filename)
         return content, filename, content_type
 
-    response = httpx.get(url, timeout=30.0)
-    response.raise_for_status()
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.get(url)
+        response.raise_for_status()
     content = response.content or b""
     content_disposition = str(response.headers.get("content-disposition", "")).strip()
     filename = cs._filename_from_content_disposition(content_disposition) or url.split("/")[-1].split("?")[0] or "download"
@@ -384,6 +318,13 @@ class ClaudeSkillsPresentationTool(ToolBase):
             params = params_raw
         else:
             params = {}
+
+        # Validate params via the Pydantic model for early type/constraint errors
+        try:
+            validated = ClaudeSkillsPresentationParams(**params)
+            params = validated.model_dump()
+        except Exception as exc:
+            logger.warning("params_validation_failed", error=str(exc))
 
         chat_history = normalize_chat_history(params.get("chat_history"))
         agent_outputs = normalize_agent_outputs(params.get("agent_outputs"))
