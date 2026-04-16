@@ -33,6 +33,9 @@ load_dotenv(Path(__file__).resolve().parents[5] / ".env")
 
 logger = structlog.get_logger(__name__)
 
+# ── Evidence prompt limits ───────────────────────────────────────────
+_MAX_EVIDENCE_PROMPT_CHARS = 200_000  # ~50K tokens
+
 _INPUT_SCHEMA, _OUTPUT_SCHEMA, _ERROR_SCHEMA = load_schemas_from_folder(
     "tools.rfp.generatePresentationClaudeSkills"
 )
@@ -101,27 +104,57 @@ def _ensure_metrics_required_keys(
         metrics_payload.setdefault("final_output_type", "pptx")
 
 
-def _build_evidence_prompt(evidence_items: list[dict[str, Any]]) -> str:
+def _build_evidence_prompt(
+    evidence_items: list[dict[str, Any]],
+    uploaded_source_ids: set[str] | None = None,
+) -> str:
+    """Build a text prompt from evidence items.
+
+    For items whose source documents are already uploaded to Foundry
+    (source_id in *uploaded_source_ids*), include only a brief manifest
+    instead of the full extracted text — Claude Skills reads those files
+    directly via container_upload blocks.
+    """
+    uploaded = uploaded_source_ids or set()
     parts: list[str] = []
+
     for item in evidence_items:
         source_id = item.get("source_id", "source")
         source_type = item.get("source_type", "unknown")
         modality = item.get("modality", "text")
         raw_text = str(item.get("raw_text", "") or "")
         structured = item.get("structured_data")
-        structured_preview = ""
-        if isinstance(structured, dict):
-            structured_preview = _safe_json_dumps(structured)[:3000]
+
         block = [
             f"Source ID: {source_id}",
             f"Type: {source_type} / {modality}",
         ]
-        if raw_text:
-            block.append("Raw text:\n" + raw_text[:12000])
-        if structured_preview:
-            block.append("Structured data:\n" + structured_preview)
+
+        if source_id in uploaded:
+            # Document is uploaded to Foundry — brief manifest only
+            block.append("(Full content available via uploaded file attachment)")
+            if raw_text:
+                block.append("Preview:\n" + raw_text[:800])
+        else:
+            # Chat history / agent outputs — include full text
+            if raw_text:
+                block.append("Raw text:\n" + raw_text[:6000])
+            if isinstance(structured, dict):
+                structured_preview = _safe_json_dumps(structured)[:2000]
+                if structured_preview:
+                    block.append("Structured data:\n" + structured_preview)
+
         parts.append("\n".join(block))
-    return "\n\n---\n\n".join(parts)
+
+    result = "\n\n---\n\n".join(parts)
+    if len(result) > _MAX_EVIDENCE_PROMPT_CHARS:
+        result = result[:_MAX_EVIDENCE_PROMPT_CHARS] + "\n\n... (truncated)"
+    return result
+
+
+def _estimate_tokens(text: str) -> int:
+    """Rough token estimate (~4 chars per token)."""
+    return len(text) // 4
 
 
 def _enforce_citations_on_structured_context(
@@ -377,6 +410,17 @@ class ClaudeSkillsPresentationTool(ToolBase):
         ts_suffix = _make_timestamp_suffix()
         path_prefix = f"{self.NAMESPACE}/{tenant_id}/{ts_suffix}"
 
+        logger.info(
+            "claude_skills_ppt_run_start",
+            tenant_id=tenant_id,
+            chat_turns=len(chat_history),
+            agent_outputs=len(agent_outputs),
+            documents=len(document_urls),
+            uploads=len(document_uploads),
+            images=len(image_inputs),
+        )
+
+        # ── Stage 1: Build evidence ──────────────────────────────────
         evidence_items, source_counts = await build_evidence_items(
             chat_history=chat_history,
             agent_outputs=agent_outputs,
@@ -387,34 +431,28 @@ class ClaudeSkillsPresentationTool(ToolBase):
             ts_suffix=ts_suffix,
         )
 
-        evidence_prompt = _build_evidence_prompt(evidence_items)
-        structured_context: dict[str, Any] | None = None
-        try:
-            structured_context = await build_structured_context_with_llm(
-                prompt_text=evidence_prompt,
-                model=None,
-                temperature=temperature,
-                max_tokens=max_tokens,
-            )
-        except Exception as exc:
-            logger.warning("structured_context_llm_failed", error=str(exc))
-        structured_context = _enforce_citations_on_structured_context(structured_context, evidence_items)
+        logger.info(
+            "claude_skills_ppt_evidence_built",
+            evidence_items=len(evidence_items),
+            source_counts=source_counts,
+        )
 
+        # ── Stage 2: Upload files to Foundry ─────────────────────────
         upload_candidates: list[dict[str, Any]] = []
         uploaded_filenames: list[str] = []
 
         template_upload = params.get("template_upload") if isinstance(params.get("template_upload"), dict) else None
         if template_upload:
-            filename = str(template_upload.get("filename") or "template.pptx")
+            tpl_filename = str(template_upload.get("filename") or "template.pptx")
             content_b64 = str(template_upload.get("content_base64") or "")
             content = _decode_base64(content_b64) if content_b64 else None
             if content:
                 upload_candidates.append(
                     {
-                        "filename": filename,
+                        "filename": tpl_filename,
                         "content": content,
                         "content_type": str(template_upload.get("content_type") or "")
-                        or cs._content_type_from_filename(filename),
+                        or cs._content_type_from_filename(tpl_filename),
                         "is_template": True,
                     }
                 )
@@ -435,11 +473,11 @@ class ClaudeSkillsPresentationTool(ToolBase):
 
         template_url = str(params.get("template_url") or "").strip()
         if template_url:
-            content, filename, content_type = await _fetch_url_bytes(template_url)
+            content, tpl_name, content_type = await _fetch_url_bytes(template_url)
             if content:
                 upload_candidates.append(
                     {
-                        "filename": filename,
+                        "filename": tpl_name,
                         "content": content,
                         "content_type": content_type,
                         "is_template": True,
@@ -447,61 +485,61 @@ class ClaudeSkillsPresentationTool(ToolBase):
                 )
 
         for upload in document_uploads:
-            filename = str(upload.get("filename") or "upload.bin")
-            content = upload.get("content") or b""
-            if not content:
+            up_filename = str(upload.get("filename") or "upload.bin")
+            up_content = upload.get("content") or b""
+            if not up_content:
                 continue
             upload_candidates.append(
                 {
-                    "filename": filename,
-                    "content": content,
-                    "content_type": upload.get("content_type") or cs._content_type_from_filename(filename),
+                    "filename": up_filename,
+                    "content": up_content,
+                    "content_type": upload.get("content_type") or cs._content_type_from_filename(up_filename),
                     "is_template": False,
                 }
             )
 
         for url in document_urls:
             try:
-                content, filename, content_type = await _fetch_url_bytes(url)
+                url_content, url_filename, url_ct = await _fetch_url_bytes(url)
             except Exception as exc:
                 logger.warning("document_url_fetch_failed", url=url, error=str(exc))
                 continue
-            if content:
+            if url_content:
                 upload_candidates.append(
                     {
-                        "filename": filename,
-                        "content": content,
-                        "content_type": content_type,
+                        "filename": url_filename,
+                        "content": url_content,
+                        "content_type": url_ct,
                         "is_template": False,
                     }
                 )
 
         for image in image_inputs:
-            url = image.get("url")
-            content = image.get("content")
-            if url:
+            img_url = image.get("url")
+            img_content = image.get("content")
+            if img_url:
                 try:
-                    content_bytes, filename, content_type = await _fetch_url_bytes(url)
+                    img_bytes, img_name, img_ct = await _fetch_url_bytes(img_url)
                 except Exception as exc:
-                    logger.warning("image_url_fetch_failed", url=url, error=str(exc))
+                    logger.warning("image_url_fetch_failed", url=img_url, error=str(exc))
                     continue
-                if content_bytes:
+                if img_bytes:
                     upload_candidates.append(
                         {
-                            "filename": filename,
-                            "content": content_bytes,
-                            "content_type": content_type,
+                            "filename": img_name,
+                            "content": img_bytes,
+                            "content_type": img_ct,
                             "is_template": False,
                         }
                     )
                 continue
-            if content:
-                filename = str(image.get("filename") or "image.png")
-                guessed = mimetypes.guess_type(filename)[0] or "image/png"
+            if img_content:
+                img_name = str(image.get("filename") or "image.png")
+                guessed = mimetypes.guess_type(img_name)[0] or "image/png"
                 upload_candidates.append(
                     {
-                        "filename": filename,
-                        "content": content,
+                        "filename": img_name,
+                        "content": img_content,
                         "content_type": str(image.get("content_type") or guessed),
                         "is_template": False,
                     }
@@ -517,12 +555,53 @@ class ClaudeSkillsPresentationTool(ToolBase):
             container_upload_ids.append(file_id)
             uploaded_filenames.append(candidate["filename"])
 
+        # ── Build uploaded_source_ids for manifest-aware prompt ───────
+        uploaded_source_ids: set[str] = set()
+        for idx, _url in enumerate(document_urls):
+            uploaded_source_ids.add(f"doc_{idx + 1}")
+        for idx in range(len(document_uploads)):
+            uploaded_source_ids.add(f"upload_{idx + 1}")
+
+        evidence_prompt = _build_evidence_prompt(evidence_items, uploaded_source_ids)
+
+        logger.info(
+            "claude_skills_ppt_uploads_done",
+            foundry_files=len(container_upload_ids),
+            uploaded_filenames=uploaded_filenames,
+            evidence_prompt_len=len(evidence_prompt),
+        )
+
+        # ── Stage 3: Structured context (skip for large inputs) ──────
+        estimated_tokens = _estimate_tokens(evidence_prompt)
+        structured_context: dict[str, Any] | None = None
+
+        if estimated_tokens < 30_000:
+            try:
+                structured_context = await build_structured_context_with_llm(
+                    prompt_text=evidence_prompt,
+                    model=None,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                )
+            except Exception as exc:
+                logger.warning("structured_context_llm_failed", error=str(exc))
+        else:
+            logger.info(
+                "skipping_structured_context_llm",
+                estimated_tokens=estimated_tokens,
+                reason="Evidence too large; Claude Skills will read uploaded files directly",
+            )
+
+        structured_context = _enforce_citations_on_structured_context(structured_context, evidence_items)
+
+        # ── Stage 4: Generate PPT ────────────────────────────────────
         skill_ids = _select_skill_ids_from_filenames(uploaded_filenames)
         skills: list[dict[str, str]] = []
         if custom_skill_id:
             skills.append({"type": "custom", "skill_id": custom_skill_id, "version": custom_skill_version})
         for skill_id in skill_ids:
             skills.append({"type": "anthropic", "skill_id": skill_id, "version": "latest"})
+
         ppt_prompt_parts = [
             "Use the native PowerPoint skill to generate a PPTX file.",
             "Use only the provided evidence; do not add facts, names, or metrics.",
@@ -531,10 +610,14 @@ class ClaudeSkillsPresentationTool(ToolBase):
         if any(c.get("is_template") for c in upload_candidates):
             ppt_prompt_parts.append("Use the attached PPTX template for style/layout if possible.")
         if structured_context:
-            ppt_prompt_parts.append("Structured context:\n" + _safe_json_dumps(structured_context))
+            structured_json = _safe_json_dumps(structured_context)
+            if len(structured_json) > 120_000:
+                structured_json = structured_json[:120_000] + "\n... (truncated)"
+            ppt_prompt_parts.append("Structured context:\n" + structured_json)
         else:
             ppt_prompt_parts.append("Evidence context:\n" + evidence_prompt)
         ppt_prompt = "\n\n".join(p for p in ppt_prompt_parts if p)
+
         try:
             ppt_bytes, output_filename = await generate_ppt_with_skills(
                 prompt_text=ppt_prompt,
@@ -547,6 +630,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
             logger.warning("ppt_generation_failed", error=str(exc))
             raise
 
+        # ── Stage 5: Store artifact ──────────────────────────────────
         base_name = filename.rsplit(".", 1)[0] if "." in filename else filename
         output_name = output_filename or f"{base_name}.pptx"
         base_name = output_name.rsplit(".", 1)[0] if "." in output_name else output_name

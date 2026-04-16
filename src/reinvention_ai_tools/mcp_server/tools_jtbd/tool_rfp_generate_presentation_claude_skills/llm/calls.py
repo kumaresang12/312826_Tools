@@ -171,6 +171,7 @@ async def upload_file_to_foundry(
     }
     mime = content_type or "application/octet-stream"
     files = {"file": (filename, content, mime)}
+    logger.info("foundry_file_upload_start", filename=filename, size_bytes=len(content), mime=mime)
     async with httpx.AsyncClient(timeout=timeout_seconds) as client:
         response = await client.post(url, headers=headers, files=files)
         response.raise_for_status()
@@ -178,6 +179,7 @@ async def upload_file_to_foundry(
     file_id = payload.get("id") or payload.get("file_id")
     if not file_id:
         raise RuntimeError("Files API response missing file id.")
+    logger.info("foundry_file_upload_done", filename=filename, file_id=file_id)
     return str(file_id)
 
 
@@ -243,14 +245,38 @@ async def build_structured_context_with_llm(
 ) -> dict[str, Any] | None:
     client = await _foundry_client()
     resolved_model = _resolve_foundry_model()
-    response = await client.messages.create(
+
+    logger.info(
+        "structured_context_llm_start",
         model=resolved_model,
+        prompt_len=len(prompt_text),
         max_tokens=max_tokens,
-        temperature=temperature,
-        system=EVIDENCE_STRUCTURING_SYSTEM,
-        messages=[{"role": "user", "content": prompt_text}],
     )
-    raw_text = _extract_text_from_response(response)
+
+    collected_text: list[str] = []
+    try:
+        async with client.messages.stream(
+            model=resolved_model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            system=EVIDENCE_STRUCTURING_SYSTEM,
+            messages=[{"role": "user", "content": prompt_text}],
+        ) as stream:
+            async for text in stream.text_stream:
+                collected_text.append(text)
+    except Exception as exc:
+        logger.error(
+            "structured_context_llm_stream_error",
+            error=str(exc),
+            error_type=type(exc).__name__,
+        )
+        raise
+
+    raw_text = "".join(collected_text)
+    logger.info(
+        "structured_context_llm_done",
+        response_len=len(raw_text),
+    )
     if not raw_text:
         return None
     try:
@@ -279,24 +305,62 @@ async def generate_ppt_with_skills(
     messages: list[dict[str, Any]] = [{"role": "user", "content": content_blocks}]
     container_payload: dict[str, Any] = {"skills": skills}
 
-    messages_client = getattr(getattr(client, "beta", None), "messages", None) or client.messages
-    response = await messages_client.create(
+    # Prefer client.beta.messages (supports betas/container/skills/tools)
+    beta_messages = getattr(getattr(client, "beta", None), "messages", None)
+    messages_client = beta_messages or client.messages
+    client_label = "beta.messages" if beta_messages else "messages"
+
+    logger.info(
+        "ppt_skills_generation_start",
+        model=resolved_model,
+        prompt_len=len(prompt_text),
+        skills=[s.get("skill_id") for s in skills],
+        container_uploads_count=len(container_uploads or []),
+        messages_client=client_label,
+    )
+
+    call_kwargs: dict[str, Any] = dict(
         model=resolved_model,
         max_tokens=max_tokens,
         temperature=temperature,
-        betas=[CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA],
         container=container_payload,
         system=PPT_SKILLS_SYSTEM,
         messages=messages,
         tools=TOOLS,
     )
+    if beta_messages:
+        call_kwargs["betas"] = [CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA]
 
+    # ── Initial call (streaming to avoid 10-min SDK hard limit) ──────
+    try:
+        async with messages_client.stream(**call_kwargs) as stream:
+            response = await stream.get_final_message()
+        logger.info(
+            "ppt_skills_initial_response",
+            stop_reason=getattr(response, "stop_reason", None),
+        )
+    except Exception as exc:
+        logger.error(
+            "ppt_skills_stream_error",
+            error=str(exc),
+            error_type=type(exc).__name__,
+            client=client_label,
+        )
+        raise
+
+    # ── Continuation loop (streaming) ────────────────────────────────
     continuation_count = 0
     while getattr(response, "stop_reason", None) in {"pause_turn", "max_tokens"}:
         if continuation_count >= 8:
+            logger.warning("ppt_skills_max_continuations_reached", count=continuation_count)
             break
         continuation_count += 1
         stop_reason = getattr(response, "stop_reason", None)
+        logger.info(
+            "ppt_skills_continuation",
+            iteration=continuation_count,
+            stop_reason=stop_reason,
+        )
         if stop_reason == "pause_turn":
             messages.append({"role": "assistant", "content": response.content})
         if stop_reason == "max_tokens":
@@ -309,16 +373,36 @@ async def generate_ppt_with_skills(
                     "content": "Please continue and finish generating the PowerPoint output file.",
                 }
             )
-        response = await messages_client.create(
+
+        cont_kwargs = dict(
             model=resolved_model,
             max_tokens=max_tokens,
             temperature=temperature,
-            betas=[CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA],
             container={"id": response.container.id, "skills": skills},
             system=PPT_SKILLS_SYSTEM,
             messages=messages,
             tools=TOOLS,
         )
+        if beta_messages:
+            cont_kwargs["betas"] = [CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA]
+
+        try:
+            async with messages_client.stream(**cont_kwargs) as stream:
+                response = await stream.get_final_message()
+        except Exception as exc:
+            logger.error(
+                "ppt_skills_continuation_error",
+                iteration=continuation_count,
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            raise
+
+    logger.info(
+        "ppt_skills_generation_complete",
+        final_stop_reason=getattr(response, "stop_reason", None),
+        continuations=continuation_count,
+    )
 
     payload = (
         response.model_dump(mode="json")
@@ -338,6 +422,8 @@ async def generate_ppt_with_skills(
         raise RuntimeError("No generated file IDs found in Claude skills response.")
 
     chosen_file_id = file_ids[0]
+    logger.info("ppt_skills_downloading_file", file_id=chosen_file_id, total_files=len(file_ids))
+
     filename = "claude_skills_presentation.pptx"
     files_client = getattr(getattr(client, "beta", None), "files", None) or getattr(client, "files", None)
     if not files_client:
@@ -358,4 +444,5 @@ async def generate_ppt_with_skills(
         data = bytes(content)
     if not data:
         raise RuntimeError("Downloaded PPTX file is empty.")
+    logger.info("ppt_skills_file_downloaded", filename=filename, size_bytes=len(data))
     return data, filename

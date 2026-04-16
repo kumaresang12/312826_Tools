@@ -201,8 +201,8 @@ def _extract_document_evidence_from_bytes(
         )
         raw_text = text
         structured = {
-            "tables": table_rows[:300],
-            "table_structures": table_structures[:40],
+            "tables": table_rows[:80],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:6],
             "image_count": image_count,
             "content_type": ct,
@@ -217,8 +217,8 @@ def _extract_document_evidence_from_bytes(
         )
         raw_text = text
         structured = {
-            "tables": table_rows[:200],
-            "table_structures": table_structures[:40],
+            "tables": table_rows[:80],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:6],
             "image_count": image_count,
             "image_refs": image_refs[:20],
@@ -240,8 +240,8 @@ def _extract_document_evidence_from_bytes(
         )
         raw_text = text
         structured = {
-            "tables": table_rows[:350],
-            "table_structures": table_structures[:40],
+            "tables": table_rows[:80],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:8],
             "image_refs": image_refs[:20],
             "chart_refs": chart_refs[:20],
@@ -263,8 +263,8 @@ def _extract_document_evidence_from_bytes(
         )
         raw_text = text or cs._extract_plain_text(content)
         structured = {
-            "tables": table_rows[:350],
-            "table_structures": table_structures[:40],
+            "tables": table_rows[:80],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:8],
             "content_type": ct,
             "note": "" if text else "Legacy XLS parser unavailable; install xlrd for richer extraction.",
@@ -284,8 +284,8 @@ def _extract_document_evidence_from_bytes(
         )
         raw_text = text
         structured = {
-            "tables": table_rows[:300],
-            "table_structures": table_structures[:20],
+            "tables": table_rows[:80],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:6],
             "content_type": ct,
         }
@@ -302,7 +302,7 @@ def _extract_document_evidence_from_bytes(
             sanitize_text=cs._sanitize_text,
         )
         structured = {
-            "table_structures": table_structures[:20],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:6],
             "content_type": ct,
         }
@@ -345,8 +345,8 @@ def _extract_document_evidence_from_bytes(
             )
             raw_text = text
             structured = {
-                "tables": table_rows[:350],
-                "table_structures": table_structures[:40],
+                "tables": table_rows[:80],
+                "table_structures": table_structures[:10],
                 "chart_candidates": chart_candidates[:8],
                 "image_refs": image_refs[:20],
                 "chart_refs": chart_refs[:20],
@@ -384,7 +384,7 @@ def _extract_document_evidence_from_bytes(
         "source_type": "document_upload",
         "source_id": source_id,
         "modality": modality,
-        "raw_text": raw_text[:15000],
+        "raw_text": raw_text[:6000],
         "structured_data": structured,
         "confidence": 0.8 if raw_text else 0.5,
         "citations": [{"document_upload": filename, "source_id": source_id}],
