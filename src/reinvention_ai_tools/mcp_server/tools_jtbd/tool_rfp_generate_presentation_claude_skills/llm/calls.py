@@ -361,10 +361,15 @@ async def generate_ppt_with_skills(
     messages: list[dict[str, Any]] = [{"role": "user", "content": content_blocks}]
     container_payload: dict[str, Any] = {"skills": skills}
 
-    # Prefer client.beta.messages (supports betas/container/skills/tools)
+    # Skills/container require the beta API surface – fail fast if unavailable.
     beta_messages = getattr(getattr(client, "beta", None), "messages", None)
-    messages_client = beta_messages or client.messages
-    client_label = "beta.messages" if beta_messages else "messages"
+    if not beta_messages:
+        raise RuntimeError(
+            "client.beta.messages is required for Skills/container usage. "
+            "Upgrade the anthropic SDK or check the Foundry client configuration."
+        )
+    messages_client = beta_messages
+    client_label = "beta.messages"
 
     logger.info(
         "ppt_skills_generation_start",
@@ -389,9 +394,8 @@ async def generate_ppt_with_skills(
         system=PPT_SKILLS_SYSTEM,
         messages=messages,
         tools=all_tools,
+        betas=[CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA],
     )
-    if beta_messages:
-        call_kwargs["betas"] = [CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA]
 
     # ── Initial call (streaming to avoid 10-min SDK hard limit) ──────
     try:
@@ -465,9 +469,8 @@ async def generate_ppt_with_skills(
             system=PPT_SKILLS_SYSTEM,
             messages=messages,
             tools=all_tools,
+            betas=[CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA],
         )
-        if beta_messages:
-            cont_kwargs["betas"] = [CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA]
 
         try:
             async with messages_client.stream(**cont_kwargs) as stream:

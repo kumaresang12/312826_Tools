@@ -283,7 +283,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
             validated = ClaudeSkillsPresentationParams(**params)
             params = validated.model_dump()
         except Exception as exc:
-            logger.warning("params_validation_failed", error=str(exc))
+            raise ValueError(f"Invalid parameters for Claude Skills presentation: {exc}") from exc
 
         chat_history = normalize_chat_history(params.get("chat_history"))
         agent_outputs = normalize_agent_outputs(params.get("agent_outputs"))
@@ -344,7 +344,6 @@ class ClaudeSkillsPresentationTool(ToolBase):
         # Only templates need to be uploaded so Claude Skills can use them.
         upload_candidates: list[dict[str, Any]] = []
         uploaded_filenames: list[str] = []
-        has_data_files = bool(document_urls or document_uploads or image_inputs)
 
         template_upload = params.get("template_upload") if isinstance(params.get("template_upload"), dict) else None
         if template_upload:
