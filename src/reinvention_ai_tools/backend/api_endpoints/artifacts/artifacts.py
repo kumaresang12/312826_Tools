@@ -5,7 +5,7 @@ Artifact API endpoints
 from reinvention_ai_tools.backend.services.exceptions import InvalidArtifactType
 from reinvention_ai_tools.backend.services.exceptions import ResidencyViolation
 from typing import Optional, List
-from fastapi import APIRouter, Depends, HTTPException, status, Query, Response
+from fastapi import APIRouter, HTTPException, status, Query, Response
 
 from reinvention_ai_tools.backend.schemas.artifact_schemas import (
     CreateArtifactRequest,
@@ -15,6 +15,10 @@ from reinvention_ai_tools.backend.schemas.artifact_schemas import (
     SearchRequest,
     SearchResponse,
     SoftDeleteArtifactRequest,
+)
+from reinvention_ai_tools.backend.schemas.export_schemas import (
+    ExportRequest,
+    ExportResponse,
 )
 
 from reinvention_ai_tools.backend.services.artifact_service import ArtifactService
@@ -42,8 +46,8 @@ router = APIRouter()
 async def create_artifact(
     request: CreateArtifactRequest,
     response: Response,
-    tenant_id: str = "acme",
-    region: str = "us-east-1"
+    tenant_id: str = Query(..., description="Tenant ID"),
+    region: str = "us-east-1",
 ):
     """
     Create a new artifact with versioning and lineage tracking.
@@ -86,7 +90,7 @@ async def create_artifact(
 async def get_artifact(
     artifact_id: str = Query(...),
     version: Optional[str] = Query(None),
-    tenant_id: str = "acme",
+    tenant_id: str = Query(..., description="Tenant ID"),
 ):
     """
     Get artifact by ID and optional version.
@@ -114,7 +118,7 @@ async def get_artifact(
 @router.post(":search", response_model=SearchResponse)
 async def search_artifacts(
     request: SearchRequest,
-    tenant_id: str = "acme",
+    tenant_id: str = Query(..., description="Tenant ID"),
 ):
     """
     Search artifacts with full-text query, typed filters and pagination.
@@ -138,7 +142,7 @@ async def search_artifacts(
 async def create_artifact_version(
     artifact_id: str,
     request: CreateVersionRequest,
-    tenant_id: str = "acme",
+    tenant_id: str = Query(..., description="Tenant ID"),
     region: str = "us-east-1",
 ):
     """Create a new immutable version for an existing artifact."""
@@ -159,7 +163,7 @@ async def create_artifact_version(
 @router.get("/{artifact_id:path}/versions", response_model=ArtifactVersionListResponse)
 async def list_artifact_versions(
     artifact_id: str,
-    tenant_id: str = "acme",
+    tenant_id: str = Query(..., description="Tenant ID"),
 ):
     """List all versions for an artifact."""
     artifact_service = ArtifactService()
@@ -170,11 +174,41 @@ async def list_artifact_versions(
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
+@router.post(
+    "/{artifact_id:path}:export",
+    response_model=ExportResponse,
+    summary="Export artifact",
+    responses={
+        403: {"description": "Export denied (policy violation)"},
+    },
+)
+async def export_artifact(
+    artifact_id: str,
+    request: ExportRequest,
+    tenant_id: str = "acme",
+) -> ExportResponse:
+    """Export artifact in the requested format with policy gates and signed URL."""
+    artifact_service = ArtifactService()
+    try:
+        return await artifact_service.export_artifact(
+            artifact_id=artifact_id,
+            tenant_id=tenant_id,
+            request=request,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"code": "EXPORT_FAILED", "message": str(e)},
+        )
+
+
 @router.delete("/{artifact_id:path}", response_model=ArtifactResponse)
 async def soft_delete_artifact(
     artifact_id: str,
     request: SoftDeleteArtifactRequest,
-    tenant_id: str = "acme",
+    tenant_id: str = Query(..., description="Tenant ID"),
 ):
     """
     Soft delete an artifact by marking it as deleted.
