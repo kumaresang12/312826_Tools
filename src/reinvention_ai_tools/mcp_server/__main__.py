@@ -9,9 +9,12 @@ Host/port apply only to streamable-http (CLI: --host, --port; env: MCP_HTTP_HOST
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import warnings
+
+import structlog
 
 # Suppress Pydantic deprecation warnings from litellm (class-based config -> ConfigDict).
 # These come from litellm's dependencies and are fixed in newer litellm; harmless until then.
@@ -19,6 +22,40 @@ warnings.filterwarnings(
     "ignore",
     message=r".*class-based `config` is deprecated.*ConfigDict.*",
 )
+
+
+def _configure_logging() -> None:
+    """Configure stdlib logging + structlog so all tool invocation logs are visible.
+
+    Control verbosity with LOG_LEVEL env var (default: INFO).
+    """
+    log_level_name = os.environ.get("LOG_LEVEL", "INFO").upper()
+    log_level = getattr(logging, log_level_name, logging.INFO)
+
+    # stdlib root handler — catches logs from stdlib loggers (auth, idempotency, etc.)
+    logging.basicConfig(
+        format="%(asctime)s %(levelname)-8s [%(name)s] %(message)s",
+        datefmt="%Y-%m-%dT%H:%M:%S",
+        level=log_level,
+        stream=sys.stderr,
+        force=True,
+    )
+
+    # structlog — used by tools, calls.py, extraction.py, etc.
+    structlog.configure(
+        processors=[
+            structlog.contextvars.merge_contextvars,
+            structlog.processors.add_log_level,
+            structlog.processors.StackInfoRenderer(),
+            structlog.dev.set_exc_info,
+            structlog.processors.TimeStamper(fmt="iso"),
+            structlog.dev.ConsoleRenderer(),
+        ],
+        wrapper_class=structlog.make_filtering_bound_logger(log_level),
+        context_class=dict,
+        logger_factory=structlog.PrintLoggerFactory(file=sys.stderr),
+        cache_logger_on_first_use=True,
+    )
 
 try:
     from .server import run_server
@@ -54,6 +91,7 @@ def _get_http_port() -> int:
 
 
 if __name__ == "__main__":
+    _configure_logging()
     if run_server is None:
         print("Error: MCP runtime not available. Install fastmcp dependency.", file=sys.stderr)
         sys.exit(1)

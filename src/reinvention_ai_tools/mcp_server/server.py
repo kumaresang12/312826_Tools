@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from fastmcp import FastMCP
@@ -218,7 +219,19 @@ def _register_registry_tools() -> None:
                 _logger.info(f"MCP idempotency hit for tool '{_tool_name}'")
                 return cached.get("result")
             
-            result = await _original_fn(*args, **kwargs)
+            _logger.info(f"MCP tool invocation START: '{_tool_name}'")
+            t0 = time.monotonic()
+            try:
+                result = await _original_fn(*args, **kwargs)
+                elapsed = time.monotonic() - t0
+                _logger.info(f"MCP tool invocation OK: '{_tool_name}' elapsed={elapsed:.1f}s")
+            except Exception as exc:
+                elapsed = time.monotonic() - t0
+                _logger.error(
+                    f"MCP tool invocation FAILED: '{_tool_name}' elapsed={elapsed:.1f}s "
+                    f"error={type(exc).__name__}: {exc}"
+                )
+                raise
             
             result_to_cache = result
             if hasattr(result, "model_dump"):
@@ -292,8 +305,20 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
             if isinstance(cached_result, dict):
                 return ToolResult(**cached_result)
             return cached_result
-        
-        result = await tool_instance.execute(ctx)
+
+        _logger.info(f"MCP tool invocation START: '{tool_name}' tenant={getattr(ctx, 'tenant_id', '?')}")
+        t0 = time.monotonic()
+        try:
+            result = await tool_instance.execute(ctx)
+            elapsed = time.monotonic() - t0
+            _logger.info(f"MCP tool invocation OK: '{tool_name}' elapsed={elapsed:.1f}s")
+        except Exception as exc:
+            elapsed = time.monotonic() - t0
+            _logger.error(
+                f"MCP tool invocation FAILED: '{tool_name}' elapsed={elapsed:.1f}s "
+                f"error={type(exc).__name__}: {exc}"
+            )
+            raise
         
         result_to_cache = result
         if hasattr(result, "model_dump"):
@@ -349,6 +374,9 @@ def run_server(
                 Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),
                 Middleware(_KeycloakAuthMiddleware, mcp_path=path),
             ],
+            "uvicorn_config": {
+                "timeout_keep_alive": 900,
+            },
         }
         if host:
             kwargs["host"] = host
