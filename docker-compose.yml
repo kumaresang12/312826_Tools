@@ -114,8 +114,8 @@ services:
       - KEYCLOAK_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET}
       - EXPECTED_AUDIENCE=tools-backend-core
       - KEYCLOAK_JWKS_URL=https://reinventionai-sandbox.accenture.com/keycloak/realms/eng-sandbox1/protocol/openid-connect/certs
-      - VERIFY_TOKEN_SIGNATURE=false
-      - MCP_AUTH_ENABLED=false
+      - VERIFY_TOKEN_SIGNATURE=true
+      - MCP_AUTH_ENABLED=true
 
 volumes:
   postgres_data:
