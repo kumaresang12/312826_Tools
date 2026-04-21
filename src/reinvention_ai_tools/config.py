@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     OPA_URL: str = "http://localhost:8181"
     OPA_TIMEOUT: int = 5
 
+    # Policy Decision Service
+    POLICY_SERVICE_URL: str = "http://localhost:8003"
+    POLICY_SERVICE_TIMEOUT: int = 500
+    POLICY_ENFORCEMENT_ENABLED: bool = True
+
     # Vault
     VAULT_URL: str = "http://localhost:8200"
     VAULT_ROLE: str = "tools-role"

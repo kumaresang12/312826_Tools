@@ -21,6 +21,7 @@ from .services.auth import (
     is_auth_enabled,
     set_auth_context,
 )
+from .services.policy import PolicyDeniedError, check_tool_policy
 from reinvention_ai_tools.config import settings
 
 __version__ = "0.1.0"
@@ -209,6 +210,9 @@ def _register_registry_tools() -> None:
                     401, "unauthorized", "Missing or invalid Authorization header"
                 )
 
+            # ── Policy gate ───────────────────────────────────────
+            await check_tool_policy(_tool_name)
+
             arguments = dict(kwargs)
             if args:
                 arguments["__positional_args__"] = args
@@ -288,6 +292,9 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
             raise AuthenticationError(
                 401, "unauthorized", "Missing or invalid Authorization header"
             )
+
+        # ── Policy gate ───────────────────────────────────────
+        await check_tool_policy(tool_name)
 
         arguments = {}
         if hasattr(ctx, "model_dump"):
