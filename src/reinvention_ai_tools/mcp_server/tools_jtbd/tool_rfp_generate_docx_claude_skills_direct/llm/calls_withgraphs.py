@@ -11,7 +11,7 @@ import structlog
 from pathlib import Path
 import httpx
 
-from .prompts import DIRECT_DOCX_SKILLS_SYSTEM, DOCUMENT_DRAFT_SYSTEM, EVIDENCE_STRUCTURING_SYSTEM
+from .prompts_withgraph import DIRECT_DOCX_SKILLS_SYSTEM, DOCUMENT_DRAFT_SYSTEM, EVIDENCE_STRUCTURING_SYSTEM
 
 logger = structlog.get_logger(__name__)
 
@@ -372,20 +372,20 @@ async def generate_docx_with_skills(
 
     continuation_count = 0
     while getattr(response, "stop_reason", None) in {"pause_turn", "max_tokens"}:
-        if continuation_count >= 3:
+        if continuation_count >= 8:
             break
         continuation_count += 1
         stop_reason = getattr(response, "stop_reason", None)
         if stop_reason == "pause_turn":
             messages.append({"role": "assistant", "content": response.content})
         if stop_reason == "max_tokens":
+            assistant_text_blocks = _extract_text_blocks(response.content)
+            if assistant_text_blocks:
+                messages.append({"role": "assistant", "content": assistant_text_blocks})
             messages.append(
                 {
                     "role": "user",
-                    "content": (
-                        "Please continue and return exactly one DOCX file artifact now. "
-                        "Do not use code execution tools; produce only the file artifact."
-                    ),
+                    "content": "Please continue and finish generating the DOCX output file.",
                 }
             )
         response = await messages_client.create(
@@ -421,40 +421,6 @@ async def generate_docx_with_skills(
         continuations=continuation_count,
     )
     file_ids = _extract_file_ids(payload)
-    if not file_ids:
-        # Recovery attempt: ask for a file-only DOCX output in a fresh follow-up turn.
-        try:
-            recovery_messages = [
-                {
-                    "role": "user",
-                    "content": (
-                        "Generate and attach exactly one .docx file artifact now using the docx skill. "
-                        "Do not return plain text, JSON, or markdown."
-                    ),
-                }
-            ]
-            recovery_response = await messages_client.create(
-                model=resolved_model,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                betas=[CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA],
-                container={"id": response.container.id, "skills": skills},
-                system=DIRECT_DOCX_SKILLS_SYSTEM,
-                messages=recovery_messages,
-                tools=TOOLS,
-            )
-            recovery_payload = (
-                recovery_response.model_dump(mode="json")
-                if hasattr(recovery_response, "model_dump")
-                else json.loads(str(recovery_response))
-            )
-            file_ids = _extract_file_ids(recovery_payload)
-            if file_ids:
-                payload = recovery_payload
-                response = recovery_response
-        except Exception as exc:
-            logger.warning("direct_docx_recovery_attempt_failed", error=str(exc))
-
     if not file_ids:
         try:
             debug_dir = Path(os.getenv("CLAUDE_SKILLS_DEBUG_DIR") or os.getcwd())

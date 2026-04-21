@@ -26,7 +26,11 @@ from .evidence import (
     normalize_agent_outputs,
     normalize_chat_history,
 )
-from .llm import build_structured_context_with_llm, generate_docx_with_skills, upload_file_to_foundry
+from .llm import (
+    build_structured_context_with_llm,
+    generate_docx_with_skills,
+    upload_file_to_foundry,
+)
 
 # Load .env (cwd first), then repo root
 load_dotenv()
@@ -335,6 +339,10 @@ class ClaudeSkillsDocxParams(BaseModel):
     )
     temperature: float = Field(default=0.4, description="LLM sampling temperature.")
     max_tokens: int = Field(default=4096, description="Max LLM output tokens.")
+    generation_mode: str = Field(
+        default="direct",
+        description="Deprecated. Direct Claude skills DOCX generation is always used.",
+    )
     custom_skill_id: str | None = Field(default=None, description="Reserved for future custom skill support.")
     custom_skill_version: str | None = Field(default=None, description="Reserved for future custom skill support.")
 
@@ -398,6 +406,7 @@ class ClaudeSkillsDocxDirectTool(ToolBase):
         model_env = os.getenv("ANTHROPIC_FOUNDRY_MODEL") or os.getenv("CLAUDE_FOUNDRY_MODEL") or ""
         temperature = float(params.get("temperature", 0.4))
         max_tokens = int(params.get("max_tokens", 4096))
+        generation_mode = "direct"
         custom_skill_id = str(params.get("custom_skill_id") or os.getenv("CLAUDE_CUSTOM_SKILL_ID") or "").strip()
         custom_skill_version = str(params.get("custom_skill_version") or "latest").strip() or "latest"
 
@@ -554,6 +563,14 @@ class ClaudeSkillsDocxDirectTool(ToolBase):
             "Generate a professionally formatted DOCX report artifact.",
             "Use only the provided evidence; do not add facts, names, metrics, or dates.",
             "Use executive structure: title, executive summary, main sections, and appendices when applicable.",
+            (
+                "This is NOT a generic capability demo. Do NOT produce placeholder/sample content such as "
+                "'Document Generation Capability Report', 'Lorem Ipsum', 'docx-js', 'Node.js', or generic throughput examples."
+            ),
+            (
+                "Ground the document in the provided business context and evidence. Include concrete, evidence-backed "
+                "facts (numbers, timelines, costs, objectives) and avoid synthetic examples."
+            ),
         ]
         if any(c.get("is_template") for c in upload_candidates):
             document_prompt_parts.append("Use the attached Word template for style/layout if possible.")
@@ -620,6 +637,7 @@ class ClaudeSkillsDocxDirectTool(ToolBase):
             "coverage_report": coverage_report,
             "template_used": any(c.get("is_template") for c in upload_candidates),
             "resolved_template_path": None,
+            "generation_mode": generation_mode,
             "inference_marking": {
                 "enabled": True,
                 "inferred_statements": 0,
@@ -629,7 +647,6 @@ class ClaudeSkillsDocxDirectTool(ToolBase):
             },
             "skills_used": [s.get("skill_id") for s in skills if s.get("skill_id")],
         }
-
         try:
             metrics_payload = json.loads(_safe_json_dumps(metrics))
         except Exception:
