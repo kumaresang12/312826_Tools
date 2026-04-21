@@ -1,0 +1,38 @@
+name: "Tools API Build and Deploy"
+run-name: "Tools API Build and Deploy | env=${{ github.event.inputs.environment || 'n/a' }}"
+
+# Placeholder workflow to enable Run Workflow button in GitHub Actions.
+# Replace with api.yml content when ready to configure the real pipeline.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment for deployment"
+        required: true
+        type: choice
+        options:
+          - devops11
+          - devops15
+          - dev01
+          - demo01
+          - uat01
+          - demo02
+        default: "devops11"
+      deploy:
+        description: "Deploy to Kubernetes after build"
+        required: false
+        type: boolean
+        default: true
+      dry-run:
+        description: "Dry-run deployment (preview only)"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  placeholder:
+    name: Placeholder
+    runs-on: ubuntu-latest
+    steps:
+      - name: Not yet configured
+        run: echo "API workflow is a placeholder. Full configuration coming soon."
