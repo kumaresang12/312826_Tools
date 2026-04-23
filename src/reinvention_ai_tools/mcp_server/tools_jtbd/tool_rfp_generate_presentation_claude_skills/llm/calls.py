@@ -11,7 +11,7 @@ import structlog
 from pathlib import Path
 import httpx
 
-from .prompts import CONTEXT_EXTRACTION_SYSTEM, EVIDENCE_STRUCTURING_SYSTEM, PPT_SKILLS_SYSTEM
+from .prompts import CONTEXT_EXTRACTION_SYSTEM, PPT_SKILLS_SYSTEM
 
 logger = structlog.get_logger(__name__)
 
@@ -21,7 +21,6 @@ CODE_EXEC_BETA = "code-execution-2025-08-25"
 FILES_BETA = "files-api-2025-04-14"
 # code_execution is only added when explicitly needed (e.g. data analysis uploads)
 CODE_EXECUTION_TOOL = {"type": "code_execution_20250825", "name": "code_execution"}
-TOOLS: list[dict[str, str]] = []  # default: no extra tools
 
 try:
     import boto3
@@ -145,14 +144,6 @@ def _extract_text_from_response(response: Any) -> str:
     return ""
 
 
-def _strip_json_fences(text: str) -> str:
-    if not text:
-        return ""
-    cleaned = re.sub(r"^```(?:json)?", "", text.strip(), flags=re.IGNORECASE).strip()
-    cleaned = re.sub(r"```$", "", cleaned).strip()
-    return cleaned
-
-
 async def upload_file_to_foundry(
     *,
     filename: str,
@@ -238,56 +229,6 @@ async def _foundry_client():
     return AsyncAnthropicFoundry(api_key=api_key, resource=resource)
 
 
-async def build_structured_context_with_llm(
-    *,
-    prompt_text: str,
-    model: str | None,
-    temperature: float,
-    max_tokens: int,
-) -> dict[str, Any] | None:
-    client = await _foundry_client()
-    resolved_model = _resolve_foundry_model()
-
-    logger.info(
-        "structured_context_llm_start",
-        model=resolved_model,
-        prompt_len=len(prompt_text),
-        max_tokens=max_tokens,
-    )
-
-    collected_text: list[str] = []
-    try:
-        async with client.messages.stream(
-            model=resolved_model,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            system=EVIDENCE_STRUCTURING_SYSTEM,
-            messages=[{"role": "user", "content": prompt_text}],
-        ) as stream:
-            async for text in stream.text_stream:
-                collected_text.append(text)
-    except Exception as exc:
-        logger.error(
-            "structured_context_llm_stream_error",
-            error=str(exc),
-            error_type=type(exc).__name__,
-        )
-        raise
-
-    raw_text = "".join(collected_text)
-    logger.info(
-        "structured_context_llm_done",
-        response_len=len(raw_text),
-    )
-    if not raw_text:
-        return None
-    try:
-        return json.loads(_strip_json_fences(raw_text))
-    except Exception as exc:
-        logger.warning("structured_context_parse_failed", error=str(exc))
-        return None
-
-
 async def extract_context_with_llm(
     *,
     prompt_text: str,
@@ -297,9 +238,8 @@ async def extract_context_with_llm(
 ) -> str:
     """Use the Foundry LLM to extract a concise executive briefing from evidence.
 
-    Unlike build_structured_context_with_llm (which returns JSON), this returns
-    a plain-text briefing that can be passed directly to Claude Skills for PPT
-    generation, keeping the Skills prompt small.
+    Returns a plain-text briefing that can be passed directly to Claude Skills
+    for file generation, keeping the Skills prompt small.
     """
     client = await _foundry_client()
     resolved_model = _resolve_foundry_model()
@@ -338,14 +278,17 @@ async def extract_context_with_llm(
     return raw_text.strip()
 
 
-async def generate_ppt_with_skills(
+async def generate_file_with_skills(
     *,
     prompt_text: str,
     temperature: float,
     max_tokens: int,
+    system_prompt: str | None = None,
     skills: list[dict[str, str]] | None = None,
     container_uploads: list[str] | None = None,
     tools: list[dict[str, str]] | None = None,
+    default_filename: str = "claude_skills_output",
+    continuation_message: str = "Please continue and finish generating the output file.",
 ) -> tuple[bytes, str]:
     client = await _foundry_client()
     resolved_model = _resolve_foundry_model()
@@ -353,7 +296,7 @@ async def generate_ppt_with_skills(
         skills = [{"type": "anthropic", "skill_id": "pptx", "version": "latest"}]
 
     # Only include tools that were explicitly requested
-    resolved_tools = tools if tools else TOOLS
+    resolved_tools = tools if tools else []
 
     content_blocks: list[dict[str, Any]] = [{"type": "text", "text": prompt_text}]
     for file_id in container_uploads or []:
@@ -372,7 +315,7 @@ async def generate_ppt_with_skills(
     client_label = "beta.messages"
 
     logger.info(
-        "ppt_skills_generation_start",
+        "skills_generation_start",
         model=resolved_model,
         prompt_len=len(prompt_text),
         skills=[s.get("skill_id") for s in skills],
@@ -391,7 +334,7 @@ async def generate_ppt_with_skills(
         max_tokens=max_tokens,
         temperature=temperature,
         container=container_payload,
-        system=PPT_SKILLS_SYSTEM,
+        system=system_prompt or PPT_SKILLS_SYSTEM,
         messages=messages,
         tools=all_tools,
         betas=[CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA],
@@ -402,12 +345,12 @@ async def generate_ppt_with_skills(
         async with messages_client.stream(**call_kwargs) as stream:
             response = await stream.get_final_message()
         logger.info(
-            "ppt_skills_initial_response",
+            "skills_initial_response",
             stop_reason=getattr(response, "stop_reason", None),
         )
     except Exception as exc:
         logger.error(
-            "ppt_skills_stream_error",
+            "skills_stream_error",
             error=str(exc),
             error_type=type(exc).__name__,
             client=client_label,
@@ -426,7 +369,7 @@ async def generate_ppt_with_skills(
             max_tokens_retries += 1
             if max_tokens_retries > _MAX_TOKEN_RETRIES:
                 logger.warning(
-                    "ppt_skills_max_token_retries_exhausted",
+                    "skills_max_token_retries_exhausted",
                     retries=max_tokens_retries - 1,
                     hint="Increase max_tokens or reduce prompt size",
                 )
@@ -434,17 +377,17 @@ async def generate_ppt_with_skills(
             # Bump token budget on retry to avoid hitting the same ceiling
             max_tokens = min(max_tokens * 2, 32_768)
             logger.info(
-                "ppt_skills_max_tokens_retry",
+                "skills_max_tokens_retry",
                 retry=max_tokens_retries,
                 new_max_tokens=max_tokens,
             )
 
         if continuation_count >= _MAX_PAUSE_TURN_CONTINUATIONS:
-            logger.warning("ppt_skills_max_continuations_reached", count=continuation_count)
+            logger.warning("skills_max_continuations_reached", count=continuation_count)
             break
         continuation_count += 1
         logger.info(
-            "ppt_skills_continuation",
+            "skills_continuation",
             iteration=continuation_count,
             stop_reason=stop_reason,
         )
@@ -457,7 +400,7 @@ async def generate_ppt_with_skills(
             messages.append(
                 {
                     "role": "user",
-                    "content": "Please continue and finish generating the PowerPoint output file.",
+                    "content": continuation_message,
                 }
             )
 
@@ -466,7 +409,7 @@ async def generate_ppt_with_skills(
             max_tokens=max_tokens,
             temperature=temperature,
             container={"id": response.container.id, "skills": skills},
-            system=PPT_SKILLS_SYSTEM,
+            system=system_prompt or PPT_SKILLS_SYSTEM,
             messages=messages,
             tools=all_tools,
             betas=[CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA],
@@ -477,7 +420,7 @@ async def generate_ppt_with_skills(
                 response = await stream.get_final_message()
         except Exception as exc:
             logger.error(
-                "ppt_skills_continuation_error",
+                "skills_continuation_error",
                 iteration=continuation_count,
                 error=str(exc),
                 error_type=type(exc).__name__,
@@ -485,7 +428,7 @@ async def generate_ppt_with_skills(
             raise
 
     logger.info(
-        "ppt_skills_generation_complete",
+        "skills_generation_complete",
         final_stop_reason=getattr(response, "stop_reason", None),
         continuations=continuation_count,
     )
@@ -508,9 +451,9 @@ async def generate_ppt_with_skills(
         raise RuntimeError("No generated file IDs found in Claude skills response.")
 
     chosen_file_id = file_ids[0]
-    logger.info("ppt_skills_downloading_file", file_id=chosen_file_id, total_files=len(file_ids))
+    logger.info("skills_downloading_file", file_id=chosen_file_id, total_files=len(file_ids))
 
-    filename = "claude_skills_presentation.pptx"
+    filename = default_filename
     files_client = getattr(getattr(client, "beta", None), "files", None) or getattr(client, "files", None)
     if not files_client:
         raise RuntimeError("Files API is unavailable on the Foundry client.")
@@ -529,6 +472,6 @@ async def generate_ppt_with_skills(
     else:
         data = bytes(content)
     if not data:
-        raise RuntimeError("Downloaded PPTX file is empty.")
-    logger.info("ppt_skills_file_downloaded", filename=filename, size_bytes=len(data))
+        raise RuntimeError("Downloaded file is empty.")
+    logger.info("skills_file_downloaded", filename=filename, size_bytes=len(data))
     return data, filename
