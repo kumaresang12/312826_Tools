@@ -331,7 +331,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
 
         template_upload = params.get("template_upload") if isinstance(params.get("template_upload"), dict) else None
         if template_upload:
-            tpl_filename = str(template_upload.get("filename") or "template.pptx")
+            tpl_filename = str(template_upload.get("filename") or ("template.docx" if is_docx else "template.pptx"))
             content_b64 = str(template_upload.get("content_base64") or "")
             content = decode_base64(content_b64) if content_b64 else None
             if content:
