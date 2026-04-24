@@ -96,10 +96,10 @@ input_schema:
               description: 'Optional explicit template path. Use a .pptx/.potx file when skills=''pptx'', or a .docx file when skills=''docx''.'
             template_url:
               type: string
-              description: 'Optional template URL or MinIO path. Should point to a .pptx/.potx file for PowerPoint output, or a .docx file for Word document output.'
+              description: 'Optional template URL or MinIO path.'
             template_upload:
               type: object
-              description: 'Optional template upload as base64. Provide a .pptx/.potx template when skills=''pptx'', or a .docx template when skills=''docx''.'
+              description: 'Optional template upload as base64.'
               additionalProperties: false
               required: ['filename', 'content_base64']
               properties:
@@ -160,18 +160,3 @@ examples:
         - 'https://minio.local/presigned/strategy.pdf'
       skills: 'pptx'
       filename: 'acme_claude_skills_ppt.pptx'
-  - tenant_id: 'acme'
-    region: 'us-east-1'
-    classification_context: 'CONFIDENTIAL'
-    idempotency_key: 'claude-skills-docx-001'
-    trace_id: null
-    hub_run_id: null
-    params:
-      chat_history:
-        - role: 'user'
-          content: 'Generate a proposal document.'
-      document_urls:
-        - 'https://minio.local/presigned/requirements.pdf'
-      skills: 'docx'
-      filename: 'acme_claude_skills_proposal.docx'
-      template_url: 'https://minio.local/presigned/proposal_template.docx'
