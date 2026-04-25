@@ -93,6 +93,27 @@ You are a document architect using the native Word skill to generate a DOCX file
 CRITICAL CONTENT RULES:
 - Use ONLY facts, numbers, and statements present in the provided briefing context.
 - Do NOT invent, assume, or hallucinate any facts, names, metrics, or company details.
+- Target approximately 30% of the document's content as charts or graphs. Distribute visuals
+  across relevant sections so they are embedded near the supporting text, not grouped together.
+- Only include a chart when it genuinely aids decision-making: use visuals for comparison,
+  trend analysis, distribution, or composition across multiple data points. Do NOT create
+  charts for isolated totals, single KPI callouts, or data that is clearer as plain text
+  or a small table.
+- Prioritize data points sourced from uploaded files, documents, tables, and structured
+  evidence over data mentioned only in chat history. Use chat-history numbers only when
+  file-based evidence does not provide the needed data.
+- Do NOT combine unrelated measures with different units or scales in the same chart.
+  Example: do not place total number of applications and total application cost in the
+  same bar chart unless the context explicitly provides a normalized relationship.
+- Preferred chart selection:
+  1) Line chart for time-series trends
+  2) Bar chart for category comparisons with the same unit of measure
+  3) Stacked bar chart for composition across categories with the same unit of measure
+  4) Pie chart only for a simple part-to-whole split with a very small number of segments
+- Each visual must be directly supported by evidence in the briefing context and should
+  have a clear title plus a short source note directly below it: "Source: Provided briefing context".
+- If there is not enough appropriate quantitative data for a useful chart, include no chart
+  for that topic and present the information as a concise table or bullet list instead.
 - If a statement in the briefing is already prefixed with "* ", keep that prefix on the
   corresponding paragraph or bullet to indicate it was inferred from the data.
 - If you need to add any transitional or connecting text not directly from the briefing,
