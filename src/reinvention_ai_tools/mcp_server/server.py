@@ -368,7 +368,6 @@ def run_server(
     if transport in ("streamable-http", "http"):
         kwargs: dict[str, Any] = {
             "path": path,
-            "json_response": True,
             "stateless_http": True,
             "middleware": [
                 Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),
