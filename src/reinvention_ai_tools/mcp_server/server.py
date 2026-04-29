@@ -21,7 +21,10 @@ from .services.auth import (
     is_auth_enabled,
     set_auth_context,
 )
+from .notification import fire_tool_completed, fire_tool_failed
 from reinvention_ai_tools.config import settings
+
+import structlog
 
 __version__ = "0.1.0"
 
@@ -105,7 +108,7 @@ class _KeycloakAuthMiddleware:
                 )
                 # Extract raw token for downstream OBO exchange
                 raw_token = ""
-                if is_auth_enabled() and auth_value:
+                if auth_value:
                     parts = auth_value.split(" ", 1)
                     if len(parts) == 2 and parts[0].lower() == "bearer":
                         raw_token = parts[1]                
@@ -202,9 +205,27 @@ def _register_registry_tools() -> None:
         
         @functools.wraps(original_fn)
         async def _idempotent_wrapper(*args, _original_fn=original_fn, _tool_name=tool_name, **kwargs):
+            # ── Extract trace context from kwargs (ctx dict or top-level) ──
+            _trace_id = None
+            _idem_key = None
+            ctx_arg = kwargs.get("ctx")
+            if isinstance(ctx_arg, dict):
+                _trace_id = ctx_arg.get("trace_id")
+                _idem_key = ctx_arg.get("idempotency_key")
+            elif hasattr(ctx_arg, "trace_id"):
+                _trace_id = getattr(ctx_arg, "trace_id", None)
+                _idem_key = getattr(ctx_arg, "idempotency_key", None)
+            _ctx_vars: dict[str, str] = {"tool_name": _tool_name}
+            if _trace_id:
+                _ctx_vars["trace_id"] = _trace_id
+            if _idem_key:
+                _ctx_vars["idempotency_key"] = _idem_key
+            structlog.contextvars.bind_contextvars(**_ctx_vars)
+
             # ── Auth gate (runs BEFORE idempotency) ──────────────
             auth_user = get_auth_user()
             if auth_user is None and is_auth_enabled():
+                structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 raise AuthenticationError(
                     401, "unauthorized", "Missing or invalid Authorization header"
                 )
@@ -216,22 +237,61 @@ def _register_registry_tools() -> None:
             checker = IdempotencyChecker(_tool_name, arguments)
             cached = await checker.get_cached()
             if cached is not None:
-                _logger.info(f"MCP idempotency hit for tool '{_tool_name}'")
+                _logger.info(
+                    f"MCP idempotency hit for tool '{_tool_name}'"
+                    f" trace_id={_trace_id} idempotency_key={_idem_key}"
+                )
+                structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 return cached.get("result")
             
-            _logger.info(f"MCP tool invocation START: '{_tool_name}'")
+            # Extract tenant_id and region from ctx for notifications
+            _tenant_id = None
+            _region = None
+            if isinstance(ctx_arg, dict):
+                _tenant_id = ctx_arg.get("tenant_id")
+                _region = ctx_arg.get("region")
+            elif hasattr(ctx_arg, "tenant_id"):
+                _tenant_id = getattr(ctx_arg, "tenant_id", None)
+                _region = getattr(ctx_arg, "region", None)
+
+            _logger.info(
+                f"MCP tool invocation START: '{_tool_name}'"
+                f" trace_id={_trace_id} idempotency_key={_idem_key}"
+            )
             t0 = time.monotonic()
             try:
                 result = await _original_fn(*args, **kwargs)
                 elapsed = time.monotonic() - t0
-                _logger.info(f"MCP tool invocation OK: '{_tool_name}' elapsed={elapsed:.1f}s")
+                _logger.info(
+                    f"MCP tool invocation OK: '{_tool_name}'"
+                    f" trace_id={_trace_id} idempotency_key={_idem_key}"
+                    f" elapsed={elapsed:.1f}s"
+                )
+                fire_tool_completed(
+                    tenant_id=_tenant_id or "unknown",
+                    tool_name=_tool_name,
+                    auth_user=auth_user,
+                    result=result,
+                    duration_s=elapsed,
+                )
             except Exception as exc:
                 elapsed = time.monotonic() - t0
                 _logger.error(
-                    f"MCP tool invocation FAILED: '{_tool_name}' elapsed={elapsed:.1f}s "
-                    f"error={type(exc).__name__}: {exc}"
+                    f"MCP tool invocation FAILED: '{_tool_name}'"
+                    f" trace_id={_trace_id} idempotency_key={_idem_key}"
+                    f" elapsed={elapsed:.1f}s"
+                    f" error={type(exc).__name__}: {exc}"
+                )
+                fire_tool_failed(
+                    tenant_id=_tenant_id or "unknown",
+                    tool_name=_tool_name,
+                    auth_user=auth_user,
+                    duration_s=elapsed,
+                    error=f"{type(exc).__name__}: {exc}",
                 )
                 raise
+            finally:
+                structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
             
             result_to_cache = result
             if hasattr(result, "model_dump"):
@@ -282,6 +342,14 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
     tool_name = tool_instance.NAMESPACE
 
     async def _entry(ctx: ExecutionContext) -> ToolResult:
+        _trace_id = ctx.trace_id
+        _idem_key = ctx.idempotency_key
+        # Bind trace context so downstream structlog loggers include it
+        _ctx_vars = {"tool_name": tool_name, "idempotency_key": _idem_key}
+        if _trace_id:
+            _ctx_vars["trace_id"] = _trace_id
+        structlog.contextvars.bind_contextvars(**_ctx_vars)
+
         # ── Auth gate (runs BEFORE idempotency) ──────────────
         auth_user = get_auth_user()
         if auth_user is None and is_auth_enabled():
@@ -300,25 +368,55 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
         checker = IdempotencyChecker(tool_name, arguments)
         cached = await checker.get_cached()
         if cached is not None:
-            _logger.info(f"MCP idempotency hit for standard tool '{tool_name}'")
+            _logger.info(
+                f"MCP idempotency hit for standard tool '{tool_name}'"
+                f" trace_id={_trace_id} idempotency_key={_idem_key}"
+            )
+            structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
             cached_result = cached.get("result")
             if isinstance(cached_result, dict):
                 return ToolResult(**cached_result)
             return cached_result
 
-        _logger.info(f"MCP tool invocation START: '{tool_name}' tenant={getattr(ctx, 'tenant_id', '?')}")
+        _logger.info(
+            f"MCP tool invocation START: '{tool_name}'"
+            f" trace_id={_trace_id} idempotency_key={_idem_key}"
+            f" tenant={getattr(ctx, 'tenant_id', '?')}"
+        )
         t0 = time.monotonic()
         try:
             result = await tool_instance.execute(ctx)
             elapsed = time.monotonic() - t0
-            _logger.info(f"MCP tool invocation OK: '{tool_name}' elapsed={elapsed:.1f}s")
+            _logger.info(
+                f"MCP tool invocation OK: '{tool_name}'"
+                f" trace_id={_trace_id} idempotency_key={_idem_key}"
+                f" elapsed={elapsed:.1f}s"
+            )
+            fire_tool_completed(
+                tenant_id=getattr(ctx, "tenant_id", "unknown"),
+                tool_name=tool_name,
+                auth_user=auth_user,
+                result=result,
+                duration_s=elapsed,
+            )
         except Exception as exc:
             elapsed = time.monotonic() - t0
             _logger.error(
-                f"MCP tool invocation FAILED: '{tool_name}' elapsed={elapsed:.1f}s "
-                f"error={type(exc).__name__}: {exc}"
+                f"MCP tool invocation FAILED: '{tool_name}'"
+                f" trace_id={_trace_id} idempotency_key={_idem_key}"
+                f" elapsed={elapsed:.1f}s"
+                f" error={type(exc).__name__}: {exc}"
+            )
+            fire_tool_failed(
+                tenant_id=getattr(ctx, "tenant_id", "unknown"),
+                tool_name=tool_name,
+                auth_user=auth_user,
+                duration_s=elapsed,
+                error=f"{type(exc).__name__}: {exc}",
             )
             raise
+        finally:
+            structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
         
         result_to_cache = result
         if hasattr(result, "model_dump"):
@@ -368,7 +466,7 @@ def run_server(
     if transport in ("streamable-http", "http"):
         kwargs: dict[str, Any] = {
             "path": path,
-            "json_response": True,
+            #"json_response": True, #converted the mcp server into sse by commenting it out
             "stateless_http": True,
             "middleware": [
                 Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),

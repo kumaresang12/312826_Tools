@@ -26,3 +26,4 @@ anthropic
 PyJWT
 requests
 cryptography
+aiokafka

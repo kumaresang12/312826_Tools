@@ -202,6 +202,24 @@ def authenticate_request(
     """
     # If auth is disabled, return a placeholder payload
     if not MCP_AUTH_ENABLED:
+        # Still attempt to decode the JWT (without validation) to extract
+        # user claims for downstream enrichment (e.g. notifications).
+        if authorization_header:
+            parts = authorization_header.split()
+            if len(parts) == 2 and parts[0].lower() == "bearer":
+                try:
+                    payload = jwt.decode(
+                        parts[1],
+                        options={
+                            "verify_signature": False,
+                            "verify_exp": False,
+                            "verify_aud": False,
+                        },
+                    )
+                    payload["auth_disabled"] = True
+                    return payload
+                except Exception:
+                    pass  # Fall through to anonymous placeholder
         return {"sub": "anonymous", "auth_disabled": True}
 
     if not authorization_header:

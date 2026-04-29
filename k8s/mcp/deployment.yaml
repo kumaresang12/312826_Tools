@@ -35,7 +35,7 @@ spec:
                 name: tools-secrets
           env:
             - name: PYTHONPATH
-              value: "/app/src:/otel-auto-instrumentation-python/opentelemetry/instrumentation/auto_instrumentation:/otel-auto-instrumentation-python"
+              value: "/app/src:/app/notifications/library:/otel-auto-instrumentation-python/opentelemetry/instrumentation/auto_instrumentation:/otel-auto-instrumentation-python"
           livenessProbe:
             tcpSocket:
               port: mcp

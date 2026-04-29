@@ -79,6 +79,8 @@ services:
       dockerfile: docker/Dockerfile.mcp
     container_name: reinvention_ai-mcp
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - '8025:8025'
     depends_on:
@@ -114,8 +116,13 @@ services:
       - KEYCLOAK_CLIENT_SECRET=${KEYCLOAK_CLIENT_SECRET}
       - EXPECTED_AUDIENCE=tools-backend-core
       - KEYCLOAK_JWKS_URL=https://reinventionai-sandbox.accenture.com/keycloak/realms/eng-sandbox1/protocol/openid-connect/certs
-      - VERIFY_TOKEN_SIGNATURE=true
-      - MCP_AUTH_ENABLED=true
+      - VERIFY_TOKEN_SIGNATURE=false
+      - MCP_AUTH_ENABLED=false
+
+      # ── Notifications ──
+      - NOTIFICATION_ENABLED=true
+      - NOTIFICATION_KAFKA_BROKERS=host.docker.internal:29092
+      - NOTIFICATION_KAFKA_SECURITY_PROTOCOL=PLAINTEXT
 
 volumes:
   postgres_data:

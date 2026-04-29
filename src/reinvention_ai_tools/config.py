@@ -98,4 +98,12 @@ class Settings(BaseSettings):
     # Residency
     SUPPORTED_REGIONS: List[str] = ["us-east-1", "eu-west-1"]
 
+    # Notifications (Kafka-based, via reinvention-notifications library)
+    NOTIFICATION_ENABLED: bool = False
+    NOTIFICATION_KAFKA_BROKERS: str = "localhost:29092"
+    NOTIFICATION_KAFKA_SECURITY_PROTOCOL: str = "PLAINTEXT"
+    # Comma-separated list of tool namespaces that should fire notifications on completion.
+    # Empty string means no tools fire notifications.
+    NOTIFICATION_TOOL_NAMESPACES: str = ""
+
 settings = Settings()

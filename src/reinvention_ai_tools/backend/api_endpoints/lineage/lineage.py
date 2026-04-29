@@ -22,6 +22,14 @@ router = APIRouter()
 security = HTTPBearer()
 
 
+def _canonicalize_artifact_id(artifact_id: str) -> str:
+    """Restore artifact URI scheme when path handling collapses 'artifact://' to 'artifact:/'."""
+    candidate = (artifact_id or "").strip()
+    if candidate.startswith("artifact:/") and not candidate.startswith("artifact://"):
+        return candidate.replace("artifact:/", "artifact://", 1)
+    return candidate
+
+
 @router.post("", response_model=LineageResponse, status_code=status.HTTP_201_CREATED)
 async def create_lineage_record(
     request: LineageCreateRequest,
@@ -81,8 +89,9 @@ async def get_ancestry(
     Shows what created this artifact and its inputs.
     """
     lineage_service = LineageService()
+    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
     try:
-        ancestry = await lineage_service.get_ancestry(artifact_id, depth, tenant_id)
+        ancestry = await lineage_service.get_ancestry(canonical_artifact_id, depth, tenant_id)
         return ancestry
     except Exception as e:
         raise HTTPException(
@@ -102,8 +111,9 @@ async def get_derivations(
     Shows what was derived from this artifact.
     """
     lineage_service = LineageService()
+    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
     try:
-        derivations = await lineage_service.get_derivations(artifact_id, depth, tenant_id)
+        derivations = await lineage_service.get_derivations(canonical_artifact_id, depth, tenant_id)
         return derivations
     except Exception as e:
         raise HTTPException(
@@ -121,8 +131,9 @@ async def get_impact_analysis(
     Impact analysis: assess impact of artifact changes/deletions.
     """
     lineage_service = LineageService()
+    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
     try:
-        impact = await lineage_service.get_impact_analysis(artifact_id, tenant_id)
+        impact = await lineage_service.get_impact_analysis(canonical_artifact_id, tenant_id)
         return impact
     except Exception as e:
         raise HTTPException(

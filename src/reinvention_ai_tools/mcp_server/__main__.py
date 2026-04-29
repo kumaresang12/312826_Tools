@@ -28,27 +28,46 @@ def _configure_logging() -> None:
     """Configure stdlib logging + structlog so all tool invocation logs are visible.
 
     Control verbosity with LOG_LEVEL env var (default: INFO).
+
+    Uses structlog's ``ProcessorFormatter`` as the stdlib handler so that
+    **both** structlog loggers *and* stdlib loggers go through the same
+    processor chain.  This ensures ``trace_id`` / ``idempotency_key``
+    bound via ``structlog.contextvars`` appear in *every* log line,
+    regardless of which logging API the call site uses.
     """
     log_level_name = os.environ.get("LOG_LEVEL", "INFO").upper()
     log_level = getattr(logging, log_level_name, logging.INFO)
 
-    # stdlib root handler — catches logs from stdlib loggers (auth, idempotency, etc.)
-    logging.basicConfig(
-        format="%(asctime)s %(levelname)-8s [%(name)s] %(message)s",
-        datefmt="%Y-%m-%dT%H:%M:%S",
-        level=log_level,
-        stream=sys.stderr,
-        force=True,
-    )
+    # Shared pre-chain: applied to *foreign* (stdlib) log entries before
+    # they enter the final renderer, AND to native structlog entries.
+    _shared_processors: list = [
+        structlog.contextvars.merge_contextvars,
+        structlog.processors.add_log_level,
+        structlog.processors.StackInfoRenderer(),
+        structlog.dev.set_exc_info,
+        structlog.processors.TimeStamper(fmt="iso"),
+    ]
 
-    # structlog — used by tools, calls.py, extraction.py, etc.
+    # ── stdlib root handler via structlog ProcessorFormatter ──────────
+    formatter = structlog.stdlib.ProcessorFormatter(
+        processors=[
+            structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+            structlog.dev.ConsoleRenderer(),
+        ],
+        foreign_pre_chain=_shared_processors,
+    )
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(formatter)
+
+    root = logging.getLogger()
+    root.handlers.clear()
+    root.addHandler(handler)
+    root.setLevel(log_level)
+
+    # ── structlog (native) ────────────────────────────────────────────
     structlog.configure(
         processors=[
-            structlog.contextvars.merge_contextvars,
-            structlog.processors.add_log_level,
-            structlog.processors.StackInfoRenderer(),
-            structlog.dev.set_exc_info,
-            structlog.processors.TimeStamper(fmt="iso"),
+            *_shared_processors,
             structlog.dev.ConsoleRenderer(),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(log_level),

@@ -75,6 +75,20 @@ class ToolExecutor:
         """
         start_time = datetime.utcnow()
 
+        # Extract trace context from caller's payload
+        _trace_id = None
+        _idem_key = None
+        ctx_arg = call.arguments.get("ctx") if isinstance(call.arguments, dict) else None
+        if isinstance(ctx_arg, dict):
+            _trace_id = ctx_arg.get("trace_id")
+            _idem_key = ctx_arg.get("idempotency_key")
+        _ctx_vars = {"tool_name": call.name}
+        if _trace_id:
+            _ctx_vars["trace_id"] = _trace_id
+        if _idem_key:
+            _ctx_vars["idempotency_key"] = _idem_key
+        structlog.contextvars.bind_contextvars(**_ctx_vars)
+
         auth_user = get_auth_user()
         if auth_user is None and is_auth_enabled():
             return ToolResult(
@@ -95,7 +109,10 @@ class ToolExecutor:
                     "Returning cached result (idempotency hit)",
                     tool_name=call.name,
                     call_id=call.id,
+                    trace_id=_trace_id,
+                    idempotency_key=_idem_key,
                 )
+                structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 return ToolResult(
                     call_id=cached_result.get("call_id", call.id),
                     tool_name=cached_result.get("tool_name", call.name),
@@ -132,6 +149,8 @@ class ToolExecutor:
                 "Tool executed successfully",
                 tool_name=call.name,
                 duration_ms=duration,
+                trace_id=_trace_id,
+                idempotency_key=_idem_key,
             )
 
             tool_result = ToolResult(
@@ -148,6 +167,7 @@ class ToolExecutor:
                 cache_data["result"] = _normalize_result(cache_data.get("result"))
                 await idempotency_checker.cache(cache_data)
             
+            structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
             return tool_result
         except Exception as e:
             duration = (datetime.utcnow() - start_time).total_seconds() * 1000
@@ -157,8 +177,11 @@ class ToolExecutor:
                 tool_name=call.name,
                 error=str(e),
                 duration_ms=duration,
+                trace_id=_trace_id,
+                idempotency_key=_idem_key,
             )
 
+            structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
             return ToolResult(
                 call_id=call.id,
                 tool_name=call.name,
