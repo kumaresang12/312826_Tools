@@ -21,7 +21,7 @@ from .services.auth import (
     is_auth_enabled,
     set_auth_context,
 )
-from .services.policy import PolicyDeniedError, check_tool_policy
+from .services.policy import check_tool_policy
 from reinvention_ai_tools.config import settings
 
 __version__ = "0.1.0"

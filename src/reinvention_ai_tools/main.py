@@ -131,9 +131,6 @@ class PolicyDecisionMiddleware(BaseHTTPMiddleware):
         else:
             headers["x-request-id"] = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
 
-        print(f"Policy check for {request.method} {request.url.path} with trace_id={headers['x-trace-id']} and request_id={headers['x-request-id']}")
-        print(f"Policy service URL: {settings.POLICY_SERVICE_URL}, enforcement enabled: {settings.POLICY_ENFORCEMENT_ENABLED}, timeout: {settings.POLICY_SERVICE_TIMEOUT}")
-
         policy_url = f"{settings.POLICY_SERVICE_URL.rstrip('/')}/v1/policies/decide"
 
         try:
@@ -142,9 +139,21 @@ class PolicyDecisionMiddleware(BaseHTTPMiddleware):
                 response.raise_for_status()
                 data = response.json()
         except httpx.HTTPStatusError as exc:
+            upstream_status = exc.response.status_code
+            if upstream_status == 429 or 500 <= upstream_status < 600:
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "error": "service_unavailable",
+                        "message": f"Policy service returned {upstream_status}",
+                    },
+                )
             return JSONResponse(
-                status_code=403,
-                content={"error": "forbidden", "message": f"Policy service returned {exc.response.status_code}"},
+                status_code=upstream_status,
+                content={
+                    "error": "policy_service_error",
+                    "message": f"Policy service returned {upstream_status}",
+                },
             )
         except Exception as exc:
             print(f"Policy service error [{type(exc).__name__}]: {exc}")
@@ -212,11 +221,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# JWT auth middleware — runs on every request (except public paths)
-app.add_middleware(JWTAuthMiddleware)
-
 # Policy decision middleware — enforces ABAC/RBAC via external policy service
 app.add_middleware(PolicyDecisionMiddleware)
+
+# JWT auth middleware — runs on every request (except public paths)
+app.add_middleware(JWTAuthMiddleware)
 
 
 # Include routers

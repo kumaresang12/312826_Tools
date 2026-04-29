@@ -85,15 +85,22 @@ async def check_tool_policy(tool_id: str) -> None:
             response.raise_for_status()
             data = response.json()
     except httpx.HTTPStatusError as exc:
+       status_code = exc.response.status_code
         logger.warning(
             "Policy service returned HTTP %s for tool '%s'",
-            exc.response.status_code,
+            status_code,
             tool_id,
         )
+        if status_code == 429 or 500 <= status_code < 600:
+            raise PolicyDeniedError(
+                503,
+                "service_unavailable",
+                f"Policy service returned {status_code}",
+            ) from exc
         raise PolicyDeniedError(
             403,
             "forbidden",
-            f"Policy service returned {exc.response.status_code}",
+            f"Policy service returned {status_code}",
         ) from exc
     except Exception as exc:
         logger.error(

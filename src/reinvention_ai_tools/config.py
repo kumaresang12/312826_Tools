@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     # Policy Decision Service
     POLICY_SERVICE_URL: str = "http://localhost:8003"
     POLICY_SERVICE_TIMEOUT: int = 500
-    POLICY_ENFORCEMENT_ENABLED: bool = True
+    POLICY_ENFORCEMENT_ENABLED: bool = False
 
     # Vault
     VAULT_URL: str = "http://localhost:8200"
