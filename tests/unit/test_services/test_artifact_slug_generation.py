@@ -50,3 +50,19 @@ def test_build_artifact_slug_rejects_empty_idempotency_key():
 
     assert exc.value.status_code == status.HTTP_400_BAD_REQUEST
     assert "idempotency_key" in str(exc.value.detail)
+
+
+def test_canonicalize_artifact_id_repairs_collapsed_scheme():
+    actual = ArtifactService._canonicalize_artifact_id("artifact:/acme/structured_json/report")
+
+    assert actual == "artifact://acme/structured_json/report"
+
+
+def test_parse_artifact_id_accepts_collapsed_scheme():
+    tenant, artifact_type, slug = ArtifactService._parse_artifact_id(
+        "artifact:/acme/structured_json/report"
+    )
+
+    assert tenant == "acme"
+    assert artifact_type == "structured_json"
+    assert slug == "report"

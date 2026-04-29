@@ -118,9 +118,9 @@ class ArtifactService:
                 detail="idempotency_key must be a non-empty string",
             )
         safe_stem = cls._normalize_artifact_slug(Path(source_filename).stem)
-        deterministic_suffix = hashlib.sha256(normalized_idempotency_key.encode("utf-8")).hexdigest()[
-            : cls._SLUG_SUFFIX_LEN
-        ]
+        deterministic_suffix = hashlib.sha256(
+            normalized_idempotency_key.encode("utf-8")
+        ).hexdigest()[: cls._SLUG_SUFFIX_LEN]
         return f"{safe_stem}-{deterministic_suffix}"
 
     @staticmethod
@@ -143,14 +143,22 @@ class ArtifactService:
             pass
 
     @staticmethod
+    def _canonicalize_artifact_id(artifact_id: str) -> str:
+        candidate = (artifact_id or "").strip()
+        if candidate.startswith("artifact:/") and not candidate.startswith("artifact://"):
+            return candidate.replace("artifact:/", "artifact://", 1)
+        return candidate
+
+    @staticmethod
     def _parse_artifact_id(artifact_id: str) -> tuple[str, str, str]:
+        artifact_id = ArtifactService._canonicalize_artifact_id(artifact_id)
         prefix = "artifact://"
         if not artifact_id.startswith(prefix):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid artifact_id '{artifact_id}'",
             )
-        parts = artifact_id[len(prefix):].split("/")
+        parts = artifact_id[len(prefix) :].split("/")
         if len(parts) < 3:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -191,26 +199,40 @@ class ArtifactService:
                     )
 
                 tenant = (
-                    await db.execute(select(TenantSettings).where(TenantSettings.tenant_id == tenant_id))
-                ).scalars().first()
+                    (
+                        await db.execute(
+                            select(TenantSettings).where(TenantSettings.tenant_id == tenant_id)
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
                 if not tenant:
                     raise TenantNotFound(tenant_id=tenant_id)
 
                 cached_data = redis_client.get(cache_key)
                 if cached_data:
                     try:
-                        data = json.loads(cached_data) if isinstance(cached_data, str) else cached_data
-                        existing_artifact_id = data.get("artifact_id") if isinstance(data, dict) else str(data)
+                        data = (
+                            json.loads(cached_data) if isinstance(cached_data, str) else cached_data
+                        )
+                        existing_artifact_id = (
+                            data.get("artifact_id") if isinstance(data, dict) else str(data)
+                        )
                     except Exception:
                         existing_artifact_id = str(cached_data)
                     existing_artifact = (
-                        await db.execute(
-                            select(ArtifactModel).where(
-                                ArtifactModel.artifact_id == existing_artifact_id,
-                                ArtifactModel.tenant_id == tenant_id,
+                        (
+                            await db.execute(
+                                select(ArtifactModel).where(
+                                    ArtifactModel.artifact_id == existing_artifact_id,
+                                    ArtifactModel.tenant_id == tenant_id,
+                                )
                             )
                         )
-                    ).scalars().first()
+                        .scalars()
+                        .first()
+                    )
                     if existing_artifact:
                         if response:
                             response.status_code = status.HTTP_200_OK
@@ -222,7 +244,9 @@ class ArtifactService:
                 artifact_slug = self._build_artifact_slug(filename, request.idempotency_key)
                 artifact_id = f"artifact://{tenant_id}/{artifact_type}/{artifact_slug}"
                 if request.base_artifact_id:
-                    parsed_tenant, parsed_type, parsed_slug = self._parse_artifact_id(request.base_artifact_id)
+                    parsed_tenant, parsed_type, parsed_slug = self._parse_artifact_id(
+                        request.base_artifact_id
+                    )
                     if parsed_tenant != tenant_id:
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,
@@ -245,16 +269,24 @@ class ArtifactService:
                 )
 
                 requested_lineage_id = (
-                    request.lineage_record_id if self._is_valid_lineage_id(request.lineage_record_id) else None
+                    request.lineage_record_id
+                    if self._is_valid_lineage_id(request.lineage_record_id)
+                    else None
                 )
                 lineage_record = None
                 lineage_id = requested_lineage_id or f"lineage_{uuid.uuid4().hex}"
                 if requested_lineage_id:
                     lineage_record = (
-                        await db.execute(
-                            select(LineageRecord).where(LineageRecord.lineage_record_id == requested_lineage_id)
+                        (
+                            await db.execute(
+                                select(LineageRecord).where(
+                                    LineageRecord.lineage_record_id == requested_lineage_id
+                                )
+                            )
                         )
-                    ).scalars().first()
+                        .scalars()
+                        .first()
+                    )
                     if lineage_record:
                         if lineage_record.tenant_id != tenant_id:
                             raise HTTPException(
@@ -288,7 +320,10 @@ class ArtifactService:
                 except S3Error:
                     raise HTTPException(
                         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                        detail={"code": "ARTIFACT_STORAGE_FAILED", "message": "Failed to move artifact to permanent storage"},
+                        detail={
+                            "code": "ARTIFACT_STORAGE_FAILED",
+                            "message": "Failed to move artifact to permanent storage",
+                        },
                     )
                 if not lineage_record:
                     # Break FK cycle cleanly:
@@ -347,13 +382,17 @@ class ArtifactService:
                 except IntegrityError:
                     await db.rollback()
                     existing_artifact = (
-                        await db.execute(
-                            select(ArtifactModel).where(
-                                ArtifactModel.artifact_id == artifact_id,
-                                ArtifactModel.tenant_id == tenant_id,
+                        (
+                            await db.execute(
+                                select(ArtifactModel).where(
+                                    ArtifactModel.artifact_id == artifact_id,
+                                    ArtifactModel.tenant_id == tenant_id,
+                                )
                             )
                         )
-                    ).scalars().first()
+                        .scalars()
+                        .first()
+                    )
                     if existing_artifact:
                         self._delete_artifact_object_best_effort(copied_bucket, copied_object_name)
                         if response:
@@ -393,6 +432,7 @@ class ArtifactService:
         region: str,
     ) -> ArtifactResponse:
         """Create a new immutable version for an existing artifact."""
+        artifact_id = self._canonicalize_artifact_id(artifact_id)
         if region not in settings.SUPPORTED_REGIONS:
             raise ResidencyViolation(
                 tenant_id=tenant_id,
@@ -406,25 +446,38 @@ class ArtifactService:
             copied_object_name: str | None = None
             try:
                 artifact_row = (
-                    await db.execute(
-                        select(ArtifactModel).where(
-                            ArtifactModel.artifact_id == artifact_id,
-                            ArtifactModel.tenant_id == tenant_id,
-                        ).with_for_update()
-                    )
-                ).scalars().first()
-                if artifact_row is None:
-                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Artifact {artifact_id} not found")
-
-                parent_row = (
-                    await db.execute(
-                        select(VersionModel).where(
-                            VersionModel.artifact_id == artifact_id,
-                            VersionModel.tenant_id == tenant_id,
-                            VersionModel.version == request.parent_version,
+                    (
+                        await db.execute(
+                            select(ArtifactModel)
+                            .where(
+                                ArtifactModel.artifact_id == artifact_id,
+                                ArtifactModel.tenant_id == tenant_id,
+                            )
+                            .with_for_update()
                         )
                     )
-                ).scalars().first()
+                    .scalars()
+                    .first()
+                )
+                if artifact_row is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Artifact {artifact_id} not found",
+                    )
+
+                parent_row = (
+                    (
+                        await db.execute(
+                            select(VersionModel).where(
+                                VersionModel.artifact_id == artifact_id,
+                                VersionModel.tenant_id == tenant_id,
+                                VersionModel.version == request.parent_version,
+                            )
+                        )
+                    )
+                    .scalars()
+                    .first()
+                )
                 if parent_row is None:
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
@@ -432,14 +485,18 @@ class ArtifactService:
                     )
 
                 existing = (
-                    await db.execute(
-                        select(VersionModel).where(
-                            VersionModel.artifact_id == artifact_id,
-                            VersionModel.tenant_id == tenant_id,
-                            VersionModel.version == request.new_version,
+                    (
+                        await db.execute(
+                            select(VersionModel).where(
+                                VersionModel.artifact_id == artifact_id,
+                                VersionModel.tenant_id == tenant_id,
+                                VersionModel.version == request.new_version,
+                            )
                         )
                     )
-                ).scalars().first()
+                    .scalars()
+                    .first()
+                )
                 if existing:
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
@@ -466,12 +523,16 @@ class ArtifactService:
                             detail="Invalid lineage_record_id format. Expected prefix 'lineage_'",
                         )
                     lineage_record = (
-                        await db.execute(
-                            select(LineageRecord).where(
-                                LineageRecord.lineage_record_id == request.lineage_record_id
+                        (
+                            await db.execute(
+                                select(LineageRecord).where(
+                                    LineageRecord.lineage_record_id == request.lineage_record_id
+                                )
                             )
                         )
-                    ).scalars().first()
+                        .scalars()
+                        .first()
+                    )
                     if lineage_record:
                         if lineage_record.tenant_id != tenant_id:
                             raise HTTPException(
@@ -566,28 +627,40 @@ class ArtifactService:
         version: str | None = None,
     ) -> ArtifactResponse:
         """Get artifact by id and optional version."""
+        artifact_id = self._canonicalize_artifact_id(artifact_id)
         async with AsyncSessionLocal() as db:
             artifact = (
-                await db.execute(
-                    select(ArtifactModel).where(
-                        ArtifactModel.artifact_id == artifact_id,
-                        ArtifactModel.tenant_id == tenant_id,
+                (
+                    await db.execute(
+                        select(ArtifactModel).where(
+                            ArtifactModel.artifact_id == artifact_id,
+                            ArtifactModel.tenant_id == tenant_id,
+                        )
                     )
                 )
-            ).scalars().first()
+                .scalars()
+                .first()
+            )
             if not artifact:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Artifact {artifact_id} not found")
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Artifact {artifact_id} not found",
+                )
 
             if version and version != artifact.version:
                 version_row = (
-                    await db.execute(
-                        select(VersionModel).where(
-                            VersionModel.artifact_id == artifact_id,
-                            VersionModel.tenant_id == tenant_id,
-                            VersionModel.version == version,
+                    (
+                        await db.execute(
+                            select(VersionModel).where(
+                                VersionModel.artifact_id == artifact_id,
+                                VersionModel.tenant_id == tenant_id,
+                                VersionModel.version == version,
+                            )
                         )
                     )
-                ).scalars().first()
+                    .scalars()
+                    .first()
+                )
                 if version_row is None:
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
@@ -599,28 +672,44 @@ class ArtifactService:
                     artifact.lineage_record_id = version_row.lineage_record_id
             return self._to_response(artifact)
 
-    async def list_artifact_versions(self, artifact_id: str, tenant_id: str) -> ArtifactVersionListResponse:
+    async def list_artifact_versions(
+        self, artifact_id: str, tenant_id: str
+    ) -> ArtifactVersionListResponse:
         """Return all versions for a given artifact, newest first."""
+        artifact_id = self._canonicalize_artifact_id(artifact_id)
         async with AsyncSessionLocal() as db:
             artifact = (
-                await db.execute(
-                    select(ArtifactModel).where(
-                        ArtifactModel.artifact_id == artifact_id,
-                        ArtifactModel.tenant_id == tenant_id,
+                (
+                    await db.execute(
+                        select(ArtifactModel).where(
+                            ArtifactModel.artifact_id == artifact_id,
+                            ArtifactModel.tenant_id == tenant_id,
+                        )
                     )
                 )
-            ).scalars().first()
+                .scalars()
+                .first()
+            )
             if artifact is None:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Artifact {artifact_id} not found")
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Artifact {artifact_id} not found",
+                )
 
             rows = (
-                await db.execute(
-                    select(VersionModel).where(
-                        VersionModel.artifact_id == artifact_id,
-                        VersionModel.tenant_id == tenant_id,
-                    ).order_by(VersionModel.created_at.desc())
+                (
+                    await db.execute(
+                        select(VersionModel)
+                        .where(
+                            VersionModel.artifact_id == artifact_id,
+                            VersionModel.tenant_id == tenant_id,
+                        )
+                        .order_by(VersionModel.created_at.desc())
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
             versions = [
                 ArtifactVersionSummary(
                     artifact_id=row.artifact_id,
@@ -669,11 +758,15 @@ class ArtifactService:
         requested_sort = request.sort_by
         # metadata_json is a JSON column; use PostgreSQL ->> extraction for text search compatibility.
         title_expr = func.coalesce(ArtifactModel.metadata_json.op("->>")("title"), "")
-        should_rank_by_relevance = requested_sort == SearchSortBy.RELEVANCE and bool(normalized_query)
+        should_rank_by_relevance = requested_sort == SearchSortBy.RELEVANCE and bool(
+            normalized_query
+        )
         relevance_expr = None
 
         if normalized_query:
-            description_expr = func.coalesce(ArtifactModel.metadata_json.op("->>")("description"), "")
+            description_expr = func.coalesce(
+                ArtifactModel.metadata_json.op("->>")("description"), ""
+            )
             tags_expr = func.coalesce(func.array_to_string(ArtifactModel.tags, literal(" ")), "")
             search_text_expr = func.concat(
                 title_expr,
@@ -697,18 +790,15 @@ class ArtifactService:
             total_count_stmt = select(func.count()).select_from(ArtifactModel).where(*conditions)
             total_count = int((await db.execute(total_count_stmt)).scalar_one() or 0)
 
-            base_stmt = (
-                select(
-                    ArtifactModel.artifact_id,
-                    ArtifactModel.version,
-                    ArtifactModel.artifact_type,
-                    title_expr.label("title"),
-                    ArtifactModel.classification,
-                    ArtifactModel.created_at,
-                    ArtifactModel.size_bytes,
-                )
-                .where(*conditions)
-            )
+            base_stmt = select(
+                ArtifactModel.artifact_id,
+                ArtifactModel.version,
+                ArtifactModel.artifact_type,
+                title_expr.label("title"),
+                ArtifactModel.classification,
+                ArtifactModel.created_at,
+                ArtifactModel.size_bytes,
+            ).where(*conditions)
 
             if requested_sort == SearchSortBy.RELEVANCE:
                 if should_rank_by_relevance and relevance_expr is not None:
@@ -723,17 +813,19 @@ class ArtifactService:
                         ArtifactModel.artifact_id.asc(),
                     )
             elif requested_sort == SearchSortBy.CREATED_AT_ASC:
-                base_stmt = base_stmt.order_by(asc(ArtifactModel.created_at), asc(ArtifactModel.artifact_id))
-            elif requested_sort == SearchSortBy.SIZE_DESC:
-                base_stmt = base_stmt.order_by(desc(ArtifactModel.size_bytes), desc(ArtifactModel.created_at))
-            else:
-                base_stmt = base_stmt.order_by(desc(ArtifactModel.created_at), asc(ArtifactModel.artifact_id))
-
-            rows = (
-                await db.execute(
-                    base_stmt.offset(request.offset).limit(request.limit)
+                base_stmt = base_stmt.order_by(
+                    asc(ArtifactModel.created_at), asc(ArtifactModel.artifact_id)
                 )
-            ).all()
+            elif requested_sort == SearchSortBy.SIZE_DESC:
+                base_stmt = base_stmt.order_by(
+                    desc(ArtifactModel.size_bytes), desc(ArtifactModel.created_at)
+                )
+            else:
+                base_stmt = base_stmt.order_by(
+                    desc(ArtifactModel.created_at), asc(ArtifactModel.artifact_id)
+                )
+
+            rows = (await db.execute(base_stmt.offset(request.offset).limit(request.limit))).all()
 
         results = [
             ArtifactSummary(
@@ -772,15 +864,22 @@ class ArtifactService:
         request: SoftDeleteArtifactRequest,
     ) -> ArtifactResponse:
         """Soft delete an artifact by marking it as deleted."""
+        artifact_id = self._canonicalize_artifact_id(artifact_id)
         async with AsyncSessionLocal() as db:
             artifact = (
-                await db.execute(
-                    select(ArtifactModel).where(
-                        ArtifactModel.artifact_id == artifact_id,
-                        ArtifactModel.tenant_id == tenant_id,
-                    ).with_for_update()
+                (
+                    await db.execute(
+                        select(ArtifactModel)
+                        .where(
+                            ArtifactModel.artifact_id == artifact_id,
+                            ArtifactModel.tenant_id == tenant_id,
+                        )
+                        .with_for_update()
+                    )
                 )
-            ).scalars().first()
+                .scalars()
+                .first()
+            )
 
             if not artifact:
                 raise HTTPException(
@@ -817,6 +916,7 @@ class ArtifactService:
         request: ExportRequest,
     ) -> ExportResponse:
         """Validate format eligibility, generate a signed URL and return an ExportResponse."""
+        artifact_id = self._canonicalize_artifact_id(artifact_id)
         artifact = await self.get_artifact(artifact_id, tenant_id, version=request.version)
 
         artifact_type = (
@@ -895,5 +995,3 @@ class ArtifactService:
             status=model.status,
             tags=model.tags or [],
         )
- 
- 

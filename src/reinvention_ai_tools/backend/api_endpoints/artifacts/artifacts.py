@@ -26,17 +26,21 @@ from reinvention_ai_tools.backend.services.artifact_service import ArtifactServi
 router = APIRouter()
 
 
+def _canonicalize_artifact_id(artifact_id: str) -> str:
+    """Restore artifact URI scheme when path handling collapses 'artifact://' to 'artifact:/'."""
+    candidate = (artifact_id or "").strip()
+    if candidate.startswith("artifact:/") and not candidate.startswith("artifact://"):
+        return candidate.replace("artifact:/", "artifact://", 1)
+    return candidate
+
+
 @router.post(
     "",
     response_model=ArtifactResponse,
     status_code=status.HTTP_201_CREATED,
     responses={
-        201: {
-            "description": "Artifact created successfully"
-        },
-        200: {
-            "description": "Artifact already exists (idempotency)"
-        }
+        201: {"description": "Artifact created successfully"},
+        200: {"description": "Artifact already exists (idempotency)"},
     },
     summary="Create Artifact",
     description="""
@@ -62,16 +66,16 @@ async def create_artifact(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
                 "code": "RESIDENCY_VIOLATION",
-                "message": str(e.detail.get("error", {}).get("message", "Unknown error"))
-            }
+                "message": str(e.detail.get("error", {}).get("message", "Unknown error")),
+            },
         )
     except InvalidArtifactType as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
                 "code": "INVALID_ARTIFACT_TYPE",
-                "message": str(e.detail.get("error", {}).get("message", "Unknown error"))
-            }
+                "message": str(e.detail.get("error", {}).get("message", "Unknown error")),
+            },
         )
     except HTTPException:
         raise
@@ -81,8 +85,8 @@ async def create_artifact(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
                 "code": "ARTIFACT_CREATION_FAILED",
-                "message": "Failed to create artifact due to internal error"
-            }
+                "message": "Failed to create artifact due to internal error",
+            },
         )
 
 
@@ -95,24 +99,20 @@ async def get_artifact(
     """
     Get artifact by ID and optional version.
     If version not specified, returns latest version.
-    """    
+    """
     artifact_service = ArtifactService()
     try:
         artifact = await artifact_service.get_artifact(artifact_id, tenant_id, version=version)
         if not artifact:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Artifact {artifact_id} not found"
+                status_code=status.HTTP_404_NOT_FOUND, detail=f"Artifact {artifact_id} not found"
             )
         return artifact
     except HTTPException:
         raise
     except Exception as e:
         print("Exception", e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
 @router.post(":search", response_model=SearchResponse)
@@ -138,7 +138,11 @@ async def search_artifacts(
         )
 
 
-@router.post("/{artifact_id:path}/versions", response_model=ArtifactResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{artifact_id:path}/versions",
+    response_model=ArtifactResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_artifact_version(
     artifact_id: str,
     request: CreateVersionRequest,
@@ -147,9 +151,10 @@ async def create_artifact_version(
 ):
     """Create a new immutable version for an existing artifact."""
     artifact_service = ArtifactService()
+    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
     try:
         return await artifact_service.create_artifact_version(
-            artifact_id=artifact_id,
+            artifact_id=canonical_artifact_id,
             request=request,
             tenant_id=tenant_id,
             region=region,
@@ -167,12 +172,17 @@ async def list_artifact_versions(
 ):
     """List all versions for an artifact."""
     artifact_service = ArtifactService()
+    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
     try:
-        return await artifact_service.list_artifact_versions(artifact_id=artifact_id, tenant_id=tenant_id)
+        return await artifact_service.list_artifact_versions(
+            artifact_id=canonical_artifact_id,
+            tenant_id=tenant_id,
+        )
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
 
 @router.post(
     "/{artifact_id:path}:export",
@@ -189,9 +199,10 @@ async def export_artifact(
 ) -> ExportResponse:
     """Export artifact in the requested format with policy gates and signed URL."""
     artifact_service = ArtifactService()
+    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
     try:
         return await artifact_service.export_artifact(
-            artifact_id=artifact_id,
+            artifact_id=canonical_artifact_id,
             tenant_id=tenant_id,
             request=request,
         )
@@ -216,9 +227,10 @@ async def soft_delete_artifact(
     deletion timestamp, and reason.
     """
     artifact_service = ArtifactService()
+    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
     try:
         return await artifact_service.soft_delete_artifact(
-            artifact_id=artifact_id,
+            artifact_id=canonical_artifact_id,
             tenant_id=tenant_id,
             request=request,
         )
@@ -226,5 +238,3 @@ async def soft_delete_artifact(
         raise
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
-
-
