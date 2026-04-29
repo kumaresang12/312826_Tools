@@ -79,6 +79,8 @@ services:
       dockerfile: docker/Dockerfile.mcp
     container_name: reinvention_ai-mcp
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - '8025:8025'
     depends_on:
