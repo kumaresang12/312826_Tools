@@ -22,6 +22,14 @@ router = APIRouter()
 security = HTTPBearer()
 
 
+def _canonicalize_artifact_id(artifact_id: str) -> str:
+    """Restore artifact URI scheme when path handling collapses 'artifact://' to 'artifact:/'."""
+    candidate = (artifact_id or "").strip()
+    if candidate.startswith("artifact:/") and not candidate.startswith("artifact://"):
+        return candidate.replace("artifact:/", "artifact://", 1)
+    return candidate
+
+
 @router.post("", response_model=LineageResponse, status_code=status.HTTP_201_CREATED)
 async def create_lineage_record(
     request: LineageCreateRequest,
@@ -36,10 +44,7 @@ async def create_lineage_record(
         lineage_record = await lineage_service.create_lineage_record(request, tenant_id)
         return lineage_record
     except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
 @router.get("/{lineage_record_id}", response_model=LineageResponse)
@@ -52,22 +57,17 @@ async def get_lineage_record(
     """
     lineage_service = LineageService()
     try:
-        lineage_record = await lineage_service.get_lineage_record(
-            lineage_record_id, tenant_id
-        )
+        lineage_record = await lineage_service.get_lineage_record(lineage_record_id, tenant_id)
         if not lineage_record:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Lineage record {lineage_record_id} not found"
+                detail=f"Lineage record {lineage_record_id} not found",
             )
         return lineage_record
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
 @router.get("/ancestry/{artifact_id}", response_model=LineageAncestryResponse)
@@ -81,14 +81,12 @@ async def get_ancestry(
     Shows what created this artifact and its inputs.
     """
     lineage_service = LineageService()
+    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
     try:
-        ancestry = await lineage_service.get_ancestry(artifact_id, depth, tenant_id)
+        ancestry = await lineage_service.get_ancestry(canonical_artifact_id, depth, tenant_id)
         return ancestry
     except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
 @router.get("/derivations/{artifact_id}", response_model=LineageDerivationsResponse)
@@ -102,14 +100,12 @@ async def get_derivations(
     Shows what was derived from this artifact.
     """
     lineage_service = LineageService()
+    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
     try:
-        derivations = await lineage_service.get_derivations(artifact_id, depth, tenant_id)
+        derivations = await lineage_service.get_derivations(canonical_artifact_id, depth, tenant_id)
         return derivations
     except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
 @router.get("/impact/{artifact_id}", response_model=LineageImpactResponse)
@@ -121,14 +117,12 @@ async def get_impact_analysis(
     Impact analysis: assess impact of artifact changes/deletions.
     """
     lineage_service = LineageService()
+    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
     try:
-        impact = await lineage_service.get_impact_analysis(artifact_id, tenant_id)
+        impact = await lineage_service.get_impact_analysis(canonical_artifact_id, tenant_id)
         return impact
     except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
-        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
 @router.post("/integrity/verify", response_model=LineageIntegrityResponse)
@@ -140,15 +134,10 @@ async def verify_lineage_integrity(
     Verify lineage record integrity (tamper-evidence check).
     """
     from reinvention_ai_tools.backend.lineage.integrity.integrity_checker import IntegrityChecker
+
     integrity_checker = IntegrityChecker()
     try:
-        result = await integrity_checker.verify_lineage_integrity(
-            request, tenant_id
-        )
+        result = await integrity_checker.verify_lineage_integrity(request, tenant_id)
         return result
     except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(e)
-        )
-
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
