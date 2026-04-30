@@ -119,10 +119,7 @@ jobs:
         ANTHROPIC_ENDPOINT_URL=/riai/litellm/antropic_endpoint_url
 
       # Preview deployment without applying resources when true.
-      dry-run: ${{ inputs.dry-run }} 
-    
-   
-        
+      dry-run: ${{ inputs.dry-run }}
 
   # ============================================
   # JOB: BUILD AND DEPLOY TOOLS MCP SERVER
@@ -192,6 +189,7 @@ jobs:
         KEYCLOAK_CLIENT_SECRET=/riai/tools/keycloak/backend_client_secret
         ANTHROPIC_API_KEY=/riai/litellm/antropic_api_key
         ANTHROPIC_ENDPOINT_URL=/riai/litellm/antropic_endpoint_url
+        NOTIFICATION_KAFKA_BROKERS=/riai/kafka/bootstrap_servers
+        NOTIFICATION_KAFKA_SECURITY_PROTOCOL=/riai/kafka/security_protocol
       # Preview deployment without applying resources when true.
-      dry-run: ${{ inputs.dry-run }}    
-   
+      dry-run: ${{ inputs.dry-run }}
