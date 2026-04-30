@@ -65,6 +65,25 @@ def _extract_user_info(auth_user: Optional[Dict[str, Any]]) -> tuple[str, str]:
     return (user_id, str(user_name))
 
 
+def _extract_org_id(auth_user: Optional[Dict[str, Any]]) -> str:
+    """Extract org_id (realm) from the JWT ``iss`` claim.
+
+    The ``iss`` claim has the form
+    ``https://<host>/keycloak/realms/<realm>``.
+    We return the last path segment (the realm name).
+    Falls back to ``"unknown"``.
+    """
+    if not auth_user or not isinstance(auth_user, dict):
+        return "unknown"
+    iss = auth_user.get("iss", "")
+    if iss:
+        # e.g. "https://dev01.riai-le.accenture.com/keycloak/realms/riai-sec"
+        parts = iss.rstrip("/").rsplit("/", 1)
+        if len(parts) == 2 and parts[1]:
+            return parts[1]
+    return "unknown"
+
+
 def _extract_artifact_info(result: Any) -> tuple[Optional[str], Optional[str]]:
     """Extract (artifact_key, bucket_name) from a ToolResult."""
     if result is None:
@@ -126,7 +145,7 @@ def _fire(coro) -> None:
 
 async def _notify_tool_completed(
     *,
-    tenant_id: str,
+    org_id: str,
     tool_name: str,
     user_id: str,
     user_name: str,
@@ -152,8 +171,8 @@ async def _notify_tool_completed(
             priority=Priority.MEDIUM,
             type="tool_completed",
             source_product=SourceProduct.TOOLS,
-            org_id=tenant_id,
-            org_name=tenant_id,
+            org_id=org_id,
+            org_name=org_id,
             recipient_user_id=user_id,
             action_url="",
             action_label="",
@@ -175,7 +194,7 @@ async def _notify_tool_completed(
 
 async def _notify_tool_failed(
     *,
-    tenant_id: str,
+    org_id: str,
     tool_name: str,
     user_id: str,
     user_name: str,
@@ -191,8 +210,8 @@ async def _notify_tool_failed(
             priority=Priority.HIGH,
             type="tool_failed",
             source_product=SourceProduct.TOOLS,
-            org_id=tenant_id,
-            org_name=tenant_id,
+            org_id=org_id,
+            org_name=org_id,
             recipient_user_id=user_id,
             action_url="",
             action_label="",
@@ -232,10 +251,11 @@ def fire_tool_completed(
     if not _should_notify(tool_name):
         return
     user_id, user_name = _extract_user_info(auth_user)
+    org_id = _extract_org_id(auth_user)
     artifact_key, bucket_name = _extract_artifact_info(result)
     _fire(
         _notify_tool_completed(
-            tenant_id=tenant_id,
+            org_id=org_id,
             tool_name=tool_name,
             user_id=user_id,
             user_name=user_name,
@@ -258,9 +278,10 @@ def fire_tool_failed(
     if not _should_notify(tool_name):
         return
     user_id, user_name = _extract_user_info(auth_user)
+    org_id = _extract_org_id(auth_user)
     _fire(
         _notify_tool_failed(
-            tenant_id=tenant_id,
+            org_id=org_id,
             tool_name=tool_name,
             user_id=user_id,
             user_name=user_name,

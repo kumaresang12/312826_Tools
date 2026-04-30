@@ -10,6 +10,7 @@ import pytest
 
 from reinvention_ai_tools.mcp_server.notification import (
     _extract_artifact_info,
+    _extract_org_id,
     _extract_user_info,
     _should_notify,
     fire_tool_completed,
@@ -77,6 +78,32 @@ class TestExtractUserInfo:
         uid, uname = _extract_user_info("not-a-dict")
         assert uid == "unknown"
         assert uname == "unknown"
+
+
+# ---------------------------------------------------------------------------
+# _extract_org_id
+# ---------------------------------------------------------------------------
+
+class TestExtractOrgId:
+    def test_none_auth_user(self):
+        assert _extract_org_id(None) == "unknown"
+
+    def test_empty_dict(self):
+        assert _extract_org_id({}) == "unknown"
+
+    def test_standard_keycloak_iss(self):
+        auth = {"iss": "https://dev01.riai-le.accenture.com/keycloak/realms/riai-sec"}
+        assert _extract_org_id(auth) == "riai-sec"
+
+    def test_trailing_slash(self):
+        auth = {"iss": "https://host.com/keycloak/realms/my-realm/"}
+        assert _extract_org_id(auth) == "my-realm"
+
+    def test_no_iss_claim(self):
+        assert _extract_org_id({"sub": "user-1"}) == "unknown"
+
+    def test_empty_iss(self):
+        assert _extract_org_id({"iss": ""}) == "unknown"
 
 
 # ---------------------------------------------------------------------------
@@ -206,7 +233,7 @@ class TestNotifyToolCompleted:
     @patch("reinvention_ai_tools.mcp_server.notification._publish", new_callable=AsyncMock)
     async def test_builds_notification_and_publishes(self, mock_publish):
         await _notify_tool_completed(
-            tenant_id="acme",
+            org_id="riai-sec",
             tool_name="tools.rfp.generateSummary",
             user_id="user-42",
             user_name="alice",
@@ -221,7 +248,8 @@ class TestNotifyToolCompleted:
 
         assert notif.type == "tool_completed"
         assert notif.recipient_user_id == "user-42"
-        assert notif.org_id == "acme"
+        assert notif.org_id == "riai-sec"
+        assert notif.org_name == "riai-sec"
         assert notif.actor_name == "tools"
         assert notif.actor_id == "tools.rfp.generateSummary"
         assert notif.entity_id == "tools.rfp.generateSummary"
@@ -244,7 +272,7 @@ class TestNotifyToolCompleted:
     @patch("reinvention_ai_tools.mcp_server.notification._publish", new_callable=AsyncMock)
     async def test_artifact_fields_omitted_when_none(self, mock_publish):
         await _notify_tool_completed(
-            tenant_id="acme",
+            org_id="riai-sec",
             tool_name="tools.rfp.generateSummary",
             user_id="user-42",
             user_name="alice",
@@ -267,7 +295,7 @@ class TestNotifyToolFailed:
     @patch("reinvention_ai_tools.mcp_server.notification._publish", new_callable=AsyncMock)
     async def test_builds_failure_notification(self, mock_publish):
         await _notify_tool_failed(
-            tenant_id="acme",
+            org_id="riai-sec",
             tool_name="tools.rfp.generateSummary",
             user_id="user-42",
             user_name="alice",
@@ -297,7 +325,7 @@ class TestNotifyToolFailed:
     async def test_error_truncated_to_500_chars(self, mock_publish):
         long_error = "x" * 1000
         await _notify_tool_failed(
-            tenant_id="acme",
+            org_id="riai-sec",
             tool_name="tools.rfp.generateSummary",
             user_id="user-42",
             user_name="alice",
