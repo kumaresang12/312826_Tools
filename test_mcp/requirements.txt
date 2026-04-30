@@ -1,3 +1,5 @@
 fastapi
 uvicorn
 langchain-mcp-adapters
+httpx
+python-dotenv

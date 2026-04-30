@@ -3,9 +3,14 @@
 import os
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from mcp_client.auth import (
+    AUTH_REQUIRED,
+    exchange_token_for_tools_audience,
+    extract_bearer_token,
+)
 from mcp_client.tools_service import ToolsService
 
 
@@ -23,6 +28,7 @@ class InvokeToolRequest(BaseModel):
     mcp_url: str | None = None
     server_name: str = DEFAULT_SERVER_NAME
     headers: dict[str, str] = Field(default_factory=dict)
+    skip_token_exchange: bool = False
 
 
 class InvokeToolResponse(BaseModel):
@@ -51,16 +57,34 @@ async def healthcheck() -> dict[str, str]:
 
 
 @app.post("/invoke", response_model=InvokeToolResponse)
-async def invoke_tool(request: InvokeToolRequest) -> InvokeToolResponse:
-    """Invoke a named MCP tool by forwarding the provided payload unchanged."""
+async def invoke_tool(
+    request: InvokeToolRequest,
+    authorization: str | None = Header(default=None),
+) -> InvokeToolResponse:
+    """Invoke a named MCP tool by forwarding payload and auth to the target MCP server."""
     service = ToolsService(
         server_url=_resolve_server_url(request),
         server_name=request.server_name,
     )
+
+    outbound_headers = {k.lower(): v for k, v in (request.headers or {}).items()}
+    bearer_token = extract_bearer_token(authorization)
+
+    if bearer_token and not request.skip_token_exchange:
+        exchanged_token = await exchange_token_for_tools_audience(bearer_token)
+        outbound_headers["authorization"] = f"Bearer {exchanged_token}"
+    elif bearer_token:
+        outbound_headers["authorization"] = f"Bearer {bearer_token}"
+    elif AUTH_REQUIRED and "authorization" not in outbound_headers:
+        raise HTTPException(
+            status_code=401,
+            detail="Authorization header is required",
+        )
+
     result = await service.invoke_tool(
         tool_name=request.tool_name,
         payload=request.payload,
-        headers=request.headers or None,
+        headers=outbound_headers or None,
     )
     return InvokeToolResponse(
         tool_name=request.tool_name,

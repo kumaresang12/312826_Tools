@@ -1,0 +1,9 @@
+{
+    "mcp_url": "<MCP_URL>",
+    "tool_name": "<TOOL_NAME>",
+    "payload": {
+      "ctx": {
+          "your_tool_input": ""
+      }
+    }
+  }
