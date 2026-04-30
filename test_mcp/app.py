@@ -6,12 +6,12 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from mcp_client.auth import (
+from test_mcp.auth import (
     AUTH_REQUIRED,
     exchange_token_for_tools_audience,
     extract_bearer_token,
 )
-from mcp_client.tools_service import ToolsService
+from test_mcp.tools_service import ToolsService
 
 
 DEFAULT_SERVER_NAME = os.getenv("TOOLS_MCP_SERVER_NAME", "reinvention-ai-tools")
