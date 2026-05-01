@@ -89,6 +89,12 @@ data:
   # Tool_Specific_Settings: 'true'  
   # ==========================================================================
 
+  # ==========================================================================
+  # Kafka
+  # ==========================================================================
+  KAFKA_BOOTSTRAP_SERVERS: 'kafka-cluster-kafka-bootstrap.kafka.svc.cluster.local:9092'
+  KAFKA_TOPIC_PREFIX: 'tools'
+
   PPT_SHOW_INFERRED_IN_SLIDE_DECK: 'true'
   ANTHROPIC_FOUNDRY_RESOURCE: ""
   ANTHROPIC_FOUNDRY_BASE_URL: '${ANTHROPIC_ENDPOINT_URL}'
