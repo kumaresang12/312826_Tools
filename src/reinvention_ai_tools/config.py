@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     KAFKA_BOOTSTRAP_SERVERS: str = "localhost:9092"
     KAFKA_TOPIC_PREFIX: str = "tools"
 
+    # Set to "DEBUG" to enable verbose event_library (Kafka/JWT) trace logs.
+    EVENT_LIBRARY_LOG_LEVEL: str = ""
+
     # S3 Storage
     S3_BUCKET: str = "tools-artifacts"
     AWS_REGION: str = "us-east-1"
