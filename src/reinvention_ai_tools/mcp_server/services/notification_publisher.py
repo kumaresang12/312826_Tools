@@ -1,0 +1,120 @@
+"""Fire-and-forget notification publisher for tool completion events."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Dict, List, Optional, Set
+
+import httpx
+import structlog
+
+from reinvention_ai_tools.config import settings
+
+logger = structlog.get_logger(__name__)
+
+_NOTIFICATION_PUBLISH_PATH = "/api/v1/notifications/publish"
+
+# Shared HTTP client — reused across concurrent notifications to avoid
+# creating a new connection pool per request. Lazily initialized.
+_http_client: Optional[httpx.AsyncClient] = None
+
+# Strong references to background tasks to prevent garbage collection
+_background_tasks: Set[asyncio.Task] = set()
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    """Return a shared async HTTP client for notification publishing."""
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=5.0, read=15.0, write=10.0, pool=5.0),
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=5),
+        )
+    return _http_client
+
+
+def _extract_org_from_issuer(iss: str) -> str:
+    """Extract org identifier from JWT issuer (last path segment)."""
+    if not iss:
+        return ""
+    return iss.rstrip("/").rsplit("/", 1)[-1]
+
+
+def _build_notification_payload(
+    tool_name: str,
+    elapsed_seconds: float,
+    auth_claims: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Build the notification payload from tool execution context."""
+    iss = auth_claims.get("iss", "")
+    org_id = _extract_org_from_issuer(iss)
+    recipient_user_id = auth_claims.get("sub", "")
+    user_name = auth_claims.get("preferred_username") or auth_claims.get("email", "")
+
+    key_details: List[Dict[str, str]] = [
+        {"label": "Tool", "value": tool_name},
+        {"label": "Triggered by", "value": user_name},
+    ]
+
+    return {
+        "title": "Tool execution completed",
+        "description": f'Tool "{tool_name}" has completed successfully.',
+        "priority": "medium",
+        "type": "tool_completed",
+        "source_product": "tools",
+        "org_id": org_id,
+        "org_name": org_id,
+        "recipient_user_id": recipient_user_id,
+        "action_url": "",
+        "action_label": "",
+        "detail_body": (
+            f'The tool "{tool_name}" finished executing in {elapsed_seconds:.1f}s. '
+            f"Triggered by {user_name}."
+        ),
+        "key_details": key_details,
+        "notes": None,
+        "attachments": [],
+        "actor_name": "tools",
+        "actor_id": tool_name,
+        "entity_id": tool_name,
+        "entity_type": "tool",
+        "tags": ["tool", "completed"],
+        "expires_at": None,
+    }
+
+
+async def publish_tool_completion_notification(
+    tool_name: str,
+    elapsed_seconds: float,
+    auth_claims: Dict[str, Any],
+    raw_token: str,
+) -> None:
+    """Publish a notification for tool completion. Fire-and-forget — errors are logged only."""
+    if not raw_token:
+        logger.debug("notification_skipped_no_token", tool=tool_name)
+        return
+
+    try:
+        url = f"{settings.NOTIFICATION_SERVICE_URL.rstrip('/')}{_NOTIFICATION_PUBLISH_PATH}"
+        payload = _build_notification_payload(tool_name, elapsed_seconds, auth_claims)
+        headers = {
+            "Authorization": f"Bearer {raw_token}",
+            "Content-Type": "application/json",
+        }
+
+        client = _get_http_client()
+        response = await client.post(url, json=payload, headers=headers)
+        response.raise_for_status()
+
+        logger.info(
+            "notification_published",
+            tool=tool_name,
+            notification_id=response.json().get("notification_id"),
+            recipient_user_id=auth_claims.get("sub"),
+        )
+    except Exception:
+        logger.warning(
+            "notification_publish_failed",
+            tool=tool_name,
+            exc_info=True,
+        )

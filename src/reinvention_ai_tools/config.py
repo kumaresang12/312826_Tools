@@ -95,6 +95,9 @@ class Settings(BaseSettings):
     LLM_API_BASE: str = ""  # LiteLLM proxy URL
     LLM_TEMPERATURE: str = "0.2"  # default temperature; overridable per request
 
+    # Notifications
+    NOTIFICATION_SERVICE_URL: str = "https://dev01.riai-le.accenture.com/riai/notification-service"
+
     # Residency
     SUPPORTED_REGIONS: List[str] = ["us-east-1", "eu-west-1"]
 
