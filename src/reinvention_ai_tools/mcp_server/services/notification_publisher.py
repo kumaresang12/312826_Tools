@@ -40,10 +40,27 @@ def _extract_org_from_issuer(iss: str) -> str:
     return iss.rstrip("/").rsplit("/", 1)[-1]
 
 
+def _derive_artifact_uri(key: str) -> str:
+    """Derive artifact:// URI from storage key.
+    
+    Key format: <org>/<type>/<artifact-slug>/<version>/<filename>
+    Artifact URI: artifact://<org>/<type>/<artifact-slug>
+    """
+    if not key:
+        return ""
+    parts = key.split("/")
+    # Need at least: org/type/slug/version/filename → take first 3 segments
+    if len(parts) >= 4:
+        return f"artifact://{'/'.join(parts[:3])}"
+    return f"artifact://{key}"
+
+
 def _build_notification_payload(
     tool_name: str,
     elapsed_seconds: float,
     auth_claims: Dict[str, Any],
+    bucket: Optional[str] = None,
+    key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build the notification payload from tool execution context."""
     iss = auth_claims.get("iss", "")
@@ -55,6 +72,13 @@ def _build_notification_payload(
         {"label": "Tool", "value": tool_name},
         {"label": "Triggered by", "value": user_name},
     ]
+    if key:
+        key_details.append({"label": "Key", "value": key})
+        artifact_uri = _derive_artifact_uri(key)
+        if artifact_uri:
+            key_details.append({"label": "Artifact", "value": artifact_uri})
+    if bucket:
+        key_details.append({"label": "Bucket", "value": bucket})
 
     return {
         "title": "Tool execution completed",
@@ -88,6 +112,8 @@ async def publish_tool_completion_notification(
     elapsed_seconds: float,
     auth_claims: Dict[str, Any],
     raw_token: str,
+    bucket: Optional[str] = None,
+    key: Optional[str] = None,
 ) -> None:
     """Publish a notification for tool completion. Fire-and-forget — errors are logged only."""
     if not raw_token:
@@ -96,7 +122,7 @@ async def publish_tool_completion_notification(
 
     try:
         url = f"{settings.NOTIFICATION_SERVICE_URL.rstrip('/')}{_NOTIFICATION_PUBLISH_PATH}"
-        payload = _build_notification_payload(tool_name, elapsed_seconds, auth_claims)
+        payload = _build_notification_payload(tool_name, elapsed_seconds, auth_claims, bucket=bucket, key=key)
         headers = {
             "Authorization": f"Bearer {raw_token}",
             "Content-Type": "application/json",

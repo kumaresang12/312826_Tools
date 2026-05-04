@@ -292,12 +292,23 @@ def _register_registry_tools() -> None:
             # ── Fire-and-forget notification ──────────────────────
             if _notify and auth_user:
                 raw_token = get_auth_token() or ""
+                # Extract bucket/key from result for artifact details
+                _bucket = None
+                _key = None
+                if isinstance(result_to_cache, dict):
+                    _bucket = result_to_cache.get("bucket")
+                    _key = result_to_cache.get("key")
+                elif hasattr(result, "bucket"):
+                    _bucket = getattr(result, "bucket", None)
+                    _key = getattr(result, "key", None)
                 task = asyncio.create_task(
                     publish_tool_completion_notification(
                         tool_name=_tool_name,
                         elapsed_seconds=elapsed,
                         auth_claims=auth_user,
                         raw_token=raw_token,
+                        bucket=_bucket,
+                        key=_key,
                     )
                 )
                 _background_tasks.add(task)
@@ -455,7 +466,7 @@ def run_server(
     if transport in ("streamable-http", "http"):
         kwargs: dict[str, Any] = {
             "path": path,
-            "json_response": True,
+            #"json_response": True, # converting the mcp to SSE transport from streamable-http, we need to disable the json_response to allow streaming responses. The mcp protocol messages are still JSON objects, but they are sent as text/event-stream with SSE framing instead of application/json.
             "stateless_http": True,
             "middleware": [
                 Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),
