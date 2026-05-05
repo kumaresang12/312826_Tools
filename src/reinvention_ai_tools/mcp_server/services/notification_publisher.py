@@ -55,12 +55,49 @@ def _derive_artifact_uri(key: str) -> str:
     return f"artifact://{key}"
 
 
+# Extension → (document type label, short type for title)
+# Extend this mapping for new file types.
+_FILE_TYPE_MAP: Dict[str, tuple] = {
+    ".pptx": ("presentation", "PPT"),
+    ".ppt": ("presentation", "PPT"),
+    ".docx": ("document", "Document"),
+    ".doc": ("document", "Document"),
+    ".pdf": ("document", "PDF"),
+    ".xlsx": ("spreadsheet", "Spreadsheet"),
+    ".xls": ("spreadsheet", "Spreadsheet"),
+    ".csv": ("data file", "Data file"),
+}
+
+
+def _extract_filename_from_key(key: Optional[str]) -> Optional[str]:
+    """Extract the filename (last path segment) from a storage key."""
+    if not key:
+        return None
+    return key.rsplit("/", 1)[-1] or None
+
+
+def _resolve_file_type(filename: Optional[str]) -> tuple:
+    """Return (label, short_type) for a filename based on its extension.
+    
+    Returns (None, None) if extension is not in the mapping.
+    """
+    if not filename:
+        return (None, None)
+    dot_idx = filename.rfind(".")
+    if dot_idx == -1:
+        return (None, None)
+    ext = filename[dot_idx:].lower()
+    return _FILE_TYPE_MAP.get(ext, (None, None))
+
+
 def _build_notification_payload(
     tool_name: str,
     elapsed_seconds: float,
     auth_claims: Dict[str, Any],
     bucket: Optional[str] = None,
     key: Optional[str] = None,
+    success: bool = True,
+    error_message: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build the notification payload from tool execution context."""
     iss = auth_claims.get("iss", "")
@@ -80,21 +117,47 @@ def _build_notification_payload(
     if bucket:
         key_details.append({"label": "Bucket", "value": bucket})
 
+    if success:
+        filename = _extract_filename_from_key(key)
+        label, short_type = _resolve_file_type(filename)
+        if filename and label:
+            title = f"{short_type} ready for download"
+            description = f"{filename} {label} ready for download"
+        else:
+            title = "Tool execution completed"
+            description = f'Tool "{tool_name}" has completed successfully.'
+        priority = "medium"
+        ntype = "tool_completed"
+        tags = ["tool", "completed"]
+        detail_body = (
+            f'The tool "{tool_name}" finished executing in {elapsed_seconds:.1f}s. '
+            f"Triggered by {user_name}."
+        )
+    else:
+        title = "Tool execution failed"
+        description = f'Tool execution has failed. Please retry.'
+        priority = "high"
+        ntype = "tool_failed"
+        tags = ["tool", "failed"]
+        detail_body = (
+            f'The tool "{tool_name}" failed after {elapsed_seconds:.1f}s. '
+            f"Triggered by {user_name}."
+        )
+        if error_message:
+            key_details.append({"label": "Error", "value": error_message[:500]})
+
     return {
-        "title": "Tool execution completed",
-        "description": f'Tool "{tool_name}" has completed successfully.',
-        "priority": "medium",
-        "type": "tool_completed",
+        "title": title,
+        "description": description,
+        "priority": priority,
+        "type": ntype,
         "source_product": "tools",
         "org_id": org_id,
         "org_name": org_id,
         "recipient_user_id": recipient_user_id,
         "action_url": "",
         "action_label": "",
-        "detail_body": (
-            f'The tool "{tool_name}" finished executing in {elapsed_seconds:.1f}s. '
-            f"Triggered by {user_name}."
-        ),
+        "detail_body": detail_body,
         "key_details": key_details,
         "notes": None,
         "attachments": [],
@@ -102,7 +165,7 @@ def _build_notification_payload(
         "actor_id": tool_name,
         "entity_id": tool_name,
         "entity_type": "tool",
-        "tags": ["tool", "completed"],
+        "tags": tags,
         "expires_at": None,
     }
 
@@ -114,15 +177,21 @@ async def publish_tool_completion_notification(
     raw_token: str,
     bucket: Optional[str] = None,
     key: Optional[str] = None,
+    success: bool = True,
+    error_message: Optional[str] = None,
 ) -> None:
-    """Publish a notification for tool completion. Fire-and-forget — errors are logged only."""
+    """Publish a notification for tool completion or failure. Fire-and-forget — errors are logged only."""
     if not raw_token:
         logger.debug("notification_skipped_no_token", tool=tool_name)
         return
 
     try:
         url = f"{settings.NOTIFICATION_SERVICE_URL.rstrip('/')}{_NOTIFICATION_PUBLISH_PATH}"
-        payload = _build_notification_payload(tool_name, elapsed_seconds, auth_claims, bucket=bucket, key=key)
+        payload = _build_notification_payload(
+            tool_name, elapsed_seconds, auth_claims,
+            bucket=bucket, key=key,
+            success=success, error_message=error_message,
+        )
         headers = {
             "Authorization": f"Bearer {raw_token}",
             "Content-Type": "application/json",
@@ -135,6 +204,7 @@ async def publish_tool_completion_notification(
         logger.info(
             "notification_published",
             tool=tool_name,
+            success=success,
             notification_id=response.json().get("notification_id"),
             recipient_user_id=auth_claims.get("sub"),
         )
@@ -142,5 +212,6 @@ async def publish_tool_completion_notification(
         logger.warning(
             "notification_publish_failed",
             tool=tool_name,
+            success=success,
             exc_info=True,
         )

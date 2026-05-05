@@ -261,6 +261,8 @@ def _register_registry_tools() -> None:
                 f" trace_id={_trace_id} idempotency_key={_idem_key}"
             )
             t0 = time.monotonic()
+            _success = True
+            _error_msg: str | None = None
             try:
                 result = await _original_fn(*args, **kwargs)
                 elapsed = time.monotonic() - t0
@@ -271,12 +273,29 @@ def _register_registry_tools() -> None:
                 )
             except Exception as exc:
                 elapsed = time.monotonic() - t0
+                _success = False
+                _error_msg = f"{type(exc).__name__}: {exc}"
                 _logger.error(
                     f"MCP tool invocation FAILED: '{_tool_name}'"
                     f" trace_id={_trace_id} idempotency_key={_idem_key}"
                     f" elapsed={elapsed:.1f}s"
-                    f" error={type(exc).__name__}: {exc}"
+                    f" error={_error_msg}"
                 )
+                # ── Fire-and-forget failure notification ──────────
+                if _notify and auth_user:
+                    raw_token = get_auth_token() or ""
+                    task = asyncio.create_task(
+                        publish_tool_completion_notification(
+                            tool_name=_tool_name,
+                            elapsed_seconds=elapsed,
+                            auth_claims=auth_user,
+                            raw_token=raw_token,
+                            success=False,
+                            error_message=_error_msg,
+                        )
+                    )
+                    _background_tasks.add(task)
+                    task.add_done_callback(_background_tasks.discard)
                 raise
             finally:
                 structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
@@ -289,10 +308,9 @@ def _register_registry_tools() -> None:
             
             await checker.cache({"result": result_to_cache, "tool_name": _tool_name})
 
-            # ── Fire-and-forget notification ──────────────────────
+            # ── Fire-and-forget success notification ──────────────
             if _notify and auth_user:
                 raw_token = get_auth_token() or ""
-                # Extract bucket/key from result for artifact details
                 _bucket = None
                 _key = None
                 if isinstance(result_to_cache, dict):
@@ -309,6 +327,7 @@ def _register_registry_tools() -> None:
                         raw_token=raw_token,
                         bucket=_bucket,
                         key=_key,
+                        success=True,
                     )
                 )
                 _background_tasks.add(task)
