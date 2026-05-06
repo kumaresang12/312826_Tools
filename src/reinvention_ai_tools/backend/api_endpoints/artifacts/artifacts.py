@@ -22,16 +22,9 @@ from reinvention_ai_tools.backend.schemas.export_schemas import (
 )
 
 from reinvention_ai_tools.backend.services.artifact_service import ArtifactService
+from reinvention_ai_tools.backend.utils.artifact_id import canonicalize_artifact_id
 
 router = APIRouter()
-
-
-def _canonicalize_artifact_id(artifact_id: str) -> str:
-    """Restore artifact URI scheme when path handling collapses 'artifact://' to 'artifact:/'."""
-    candidate = (artifact_id or "").strip()
-    if candidate.startswith("artifact:/") and not candidate.startswith("artifact://"):
-        return candidate.replace("artifact:/", "artifact://", 1)
-    return candidate
 
 
 @router.post(
@@ -155,7 +148,7 @@ async def create_artifact_version(
 ):
     """Create a new immutable version for an existing artifact."""
     artifact_service = ArtifactService()
-    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
         return await artifact_service.create_artifact_version(
             artifact_id=canonical_artifact_id,
@@ -176,7 +169,7 @@ async def list_artifact_versions(
 ):
     """List all versions for an artifact."""
     artifact_service = ArtifactService()
-    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
         return await artifact_service.list_artifact_versions(
             artifact_id=canonical_artifact_id,
@@ -202,7 +195,7 @@ async def export_artifact(
 ) -> ExportResponse:
     """Export artifact in the requested format with policy gates and signed URL."""
     artifact_service = ArtifactService()
-    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
         return await artifact_service.export_artifact(
             artifact_id=canonical_artifact_id,
@@ -230,7 +223,7 @@ async def soft_delete_artifact(
     deletion timestamp, and reason.
     """
     artifact_service = ArtifactService()
-    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
         return await artifact_service.soft_delete_artifact(
             artifact_id=canonical_artifact_id,

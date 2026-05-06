@@ -17,17 +17,10 @@ from reinvention_ai_tools.backend.data_models.lineage import (
 )
 from reinvention_ai_tools.backend.services.lineage_service import LineageService
 from reinvention_ai_tools.backend.services.auth_service import get_current_tenant
+from reinvention_ai_tools.backend.utils.artifact_id import canonicalize_artifact_id
 
 router = APIRouter()
 security = HTTPBearer()
-
-
-def _canonicalize_artifact_id(artifact_id: str) -> str:
-    """Restore artifact URI scheme when path handling collapses 'artifact://' to 'artifact:/'."""
-    candidate = (artifact_id or "").strip()
-    if candidate.startswith("artifact:/") and not candidate.startswith("artifact://"):
-        return candidate.replace("artifact:/", "artifact://", 1)
-    return candidate
 
 
 @router.post("", response_model=LineageResponse, status_code=status.HTTP_201_CREATED)
@@ -89,7 +82,7 @@ async def get_ancestry(
     Shows what created this artifact and its inputs.
     """
     lineage_service = LineageService()
-    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
         ancestry = await lineage_service.get_ancestry(canonical_artifact_id, depth, tenant_id)
         return ancestry
@@ -111,7 +104,7 @@ async def get_derivations(
     Shows what was derived from this artifact.
     """
     lineage_service = LineageService()
-    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
         derivations = await lineage_service.get_derivations(canonical_artifact_id, depth, tenant_id)
         return derivations
@@ -131,7 +124,7 @@ async def get_impact_analysis(
     Impact analysis: assess impact of artifact changes/deletions.
     """
     lineage_service = LineageService()
-    canonical_artifact_id = _canonicalize_artifact_id(artifact_id)
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
         impact = await lineage_service.get_impact_analysis(canonical_artifact_id, tenant_id)
         return impact

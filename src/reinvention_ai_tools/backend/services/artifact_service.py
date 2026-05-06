@@ -50,6 +50,7 @@ from reinvention_ai_tools.backend.services.exceptions import (
     ResidencyViolation,
     TenantNotFound,
 )
+from reinvention_ai_tools.backend.utils.artifact_id import canonicalize_artifact_id
 from reinvention_ai_tools.config import settings
 from reinvention_ai_tools.storage.minio_client import (
     client as minio_client,
@@ -143,15 +144,8 @@ class ArtifactService:
             pass
 
     @staticmethod
-    def _canonicalize_artifact_id(artifact_id: str) -> str:
-        candidate = (artifact_id or "").strip()
-        if candidate.startswith("artifact:/") and not candidate.startswith("artifact://"):
-            return candidate.replace("artifact:/", "artifact://", 1)
-        return candidate
-
-    @staticmethod
     def _parse_artifact_id(artifact_id: str) -> tuple[str, str, str]:
-        artifact_id = ArtifactService._canonicalize_artifact_id(artifact_id)
+        artifact_id = canonicalize_artifact_id(artifact_id)
         prefix = "artifact://"
         if not artifact_id.startswith(prefix):
             raise HTTPException(
@@ -401,7 +395,7 @@ class ArtifactService:
         region: str,
     ) -> ArtifactResponse:
         """Create a new immutable version for an existing artifact."""
-        artifact_id = self._canonicalize_artifact_id(artifact_id)
+        artifact_id = canonicalize_artifact_id(artifact_id)
         if region not in settings.SUPPORTED_REGIONS:
             raise ResidencyViolation(
                 tenant_id=tenant_id,
@@ -575,7 +569,7 @@ class ArtifactService:
         version: str | None = None,
     ) -> ArtifactResponse:
         """Get artifact by id and optional version."""
-        artifact_id = self._canonicalize_artifact_id(artifact_id)
+        artifact_id = canonicalize_artifact_id(artifact_id)
         async with AsyncSessionLocal() as db:
             artifact = (
                 await db.execute(
@@ -611,7 +605,7 @@ class ArtifactService:
 
     async def list_artifact_versions(self, artifact_id: str, tenant_id: str) -> ArtifactVersionListResponse:
         """Return all versions for a given artifact, newest first."""
-        artifact_id = self._canonicalize_artifact_id(artifact_id)
+        artifact_id = canonicalize_artifact_id(artifact_id)
         async with AsyncSessionLocal() as db:
             artifact = (
                 await db.execute(
@@ -783,7 +777,7 @@ class ArtifactService:
         request: SoftDeleteArtifactRequest,
     ) -> ArtifactResponse:
         """Soft delete an artifact by marking it as deleted."""
-        artifact_id = self._canonicalize_artifact_id(artifact_id)
+        artifact_id = canonicalize_artifact_id(artifact_id)
         async with AsyncSessionLocal() as db:
             artifact = (
                 await db.execute(
@@ -829,7 +823,7 @@ class ArtifactService:
         request: ExportRequest,
     ) -> ExportResponse:
         """Validate format eligibility, generate a signed URL and return an ExportResponse."""
-        artifact_id = self._canonicalize_artifact_id(artifact_id)
+        artifact_id = canonicalize_artifact_id(artifact_id)
         artifact = await self.get_artifact(artifact_id, tenant_id, version=request.version)
 
         artifact_type = (
