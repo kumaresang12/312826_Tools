@@ -1,4 +1,4 @@
-from sqlalchemy import (Column, String, Text, DateTime, Enum, func)
+from sqlalchemy import (Boolean, Column, String, Text, DateTime, Enum, func)
 from sqlalchemy.dialects.postgresql import JSONB
 from reinvention_ai_tools.backend.db_operations.database import Base
 import enum
@@ -36,4 +36,5 @@ class ToolsRegistry(Base):
     support_ends_at = Column(DateTime(timezone=True), nullable=True)
     retired_at = Column(DateTime(timezone=True), nullable=True)
     schema_uri = Column(Text, nullable=False)
+    notify_on_completion = Column(Boolean, nullable=False, server_default="false")
 

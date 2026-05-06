@@ -1,6 +1,6 @@
 tool: tools.rfp.generatePresentationClaudeSkills
 version: '1.0.0'
-description: 'Generate a PPTX using Azure Foundry Claude skills from mixed inputs (documents, URLs, uploads, chat history, agent outputs, images).'
+description: 'Generate a PPTX or DOCX using Azure Foundry Claude skills from mixed inputs (documents, URLs, uploads, chat history, agent outputs, images).'
 input_schema:
   type: object
   additionalProperties: false
@@ -93,7 +93,7 @@ input_schema:
                   - required: ['content_base64']
             template_path:
               type: string
-              description: 'Optional explicit template path (.pptx/.potx).'
+              description: 'Optional explicit template path. Use a .pptx/.potx file when skills=''pptx'', or a .docx file when skills=''docx''.'
             template_url:
               type: string
               description: 'Optional template URL or MinIO path.'
@@ -113,8 +113,13 @@ input_schema:
                   type: string
             filename:
               type: string
-              description: 'Output PPTX filename.'
+              description: 'Output filename. Extension will be adjusted to match the selected skill.'
               default: 'claude_skills_presentation.pptx'
+            skills:
+              type: string
+              description: "Output format skill to use: 'pptx' for PowerPoint (default) or 'docx' for Word document."
+              enum: ['pptx', 'docx']
+              default: 'pptx'
             tenant_id:
               type: string
               description: 'Optional tenant override used in tool logic.'
@@ -134,12 +139,6 @@ input_schema:
               maximum: 128000
               description: 'Max LLM output tokens. Modern models support up to 128k output.'
               default: 4096
-            custom_skill_id:
-              type: string
-              description: 'Custom Claude skill ID override.'
-            custom_skill_version:
-              type: string
-              description: 'Custom Claude skill version override.'
         - anyOf:
             - required: ['chat_history']
             - required: ['agent_outputs']
@@ -159,4 +158,5 @@ examples:
           content: 'Need an executive modernization deck.'
       document_urls:
         - 'https://minio.local/presigned/strategy.pdf'
+      skills: 'pptx'
       filename: 'acme_claude_skills_ppt.pptx'

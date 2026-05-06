@@ -107,6 +107,7 @@ def register_standard_tool_instance(
     error_schema: dict | None = None,
     policy_annotations: dict | None = None,
     metadata: dict | None = None,
+    notify_on_completion: bool = False,
 ) -> None:
     """Register a ToolBase instance into the in-memory registry."""
     validate_tool_id(tool_instance.NAMESPACE)
@@ -145,6 +146,7 @@ def register_standard_tool_instance(
         error_schema=error_schema or tool_instance.ERROR_SCHEMA,
         policy_annotations=policy_annotations or tool_instance.POLICY_ANNOTATIONS,
         metadata=metadata,
+        notify_on_completion=notify_on_completion,
     )
     _global_registry.register(tool)
 
@@ -349,6 +351,7 @@ async def _register_standard_tools_with_session(db_session) -> None:
                     )
                     continue
 
+                notify_flag = getattr(tool_record, "notify_on_completion", False)
                 register_standard_tool_instance(
                     tool_instance,
                     input_schema=input_schema,
@@ -356,6 +359,7 @@ async def _register_standard_tools_with_session(db_session) -> None:
                     error_schema=error_schema,
                     policy_annotations=getattr(tool_record, "policy_annotations", None),
                     metadata=getattr(tool_record, "metadata_json", None),
+                    notify_on_completion=bool(notify_flag),
                 )
                 registered_count += 1
             except asyncio.CancelledError:

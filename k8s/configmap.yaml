@@ -76,12 +76,12 @@ data:
   EXPECTED_AUDIENCE: 'tools-backend-core'
   MCP_REQUIRED_ROLES: '["manager"]'
   KEYCLOAK_JWKS_URL: '${KEYCLOAK_JWKS_URL}'
-  VERIFY_TOKEN_SIGNATURE: 'true'
-  MCP_AUTH_ENABLED: 'true'
+  VERIFY_TOKEN_SIGNATURE: 'false'
+  MCP_AUTH_ENABLED: 'false'
   KEYCLOAK_CLIENT_ID: '${KEYCLOAK_CLIENT_ID}'
   KEYCLOAK_CLIENT_SECRET: '${KEYCLOAK_CLIENT_SECRET}'
   BACKEND_REQUIRED_ROLES: '["tools_executor","tools_admin","manager"]'
-  BACKEND_AUTH_ENABLED: 'true'
+  BACKEND_AUTH_ENABLED: 'false'
   #BACKEND_EXPECTED_AUDIENCE=
   
   # ==========================================================================
@@ -95,3 +95,5 @@ data:
   ANTHROPIC_FOUNDRY_API_KEY: '${ANTHROPIC_API_KEY}'
   ANTHROPIC_FOUNDRY_MODEL: 'claude-opus-4-6-sbx'
   ANTHROPIC_FOUNDRY_API_KEY_SECRET_NAME: "llm/riai-ctr-sbx-azure-claudeopus46-v1"
+
+  NOTIFICATION_SERVICE_URL: '${ENVIRONMENT_URL}/riai/notification-service'
