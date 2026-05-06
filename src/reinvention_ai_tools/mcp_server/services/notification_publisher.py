@@ -43,13 +43,16 @@ def _extract_org_from_issuer(iss: str) -> str:
 def _derive_artifact_uri(key: str) -> str:
     """Derive artifact:// URI from storage key.
     
-    Key format: <org>/<type>/<artifact-slug>/<version>/<filename>
+    Key format: <org>/<type>/<artifact-slug>[/<version>[/<filename>]]
     Artifact URI: artifact://<org>/<type>/<artifact-slug>
+    
+    Requires at least 4 segments to ensure org/type/slug are distinct
+    from trailing path components.
     """
     if not key:
         return ""
     parts = key.split("/")
-    # Need at least: org/type/slug/version/filename → take first 3 segments
+    # Need at least 4 segments to confirm first 3 are org/type/slug
     if len(parts) >= 4:
         return f"artifact://{'/'.join(parts[:3])}"
     return f"artifact://{key}"
@@ -183,6 +186,10 @@ async def publish_tool_completion_notification(
     """Publish a notification for tool completion or failure. Fire-and-forget — errors are logged only."""
     if not raw_token:
         logger.debug("notification_skipped_no_token", tool=tool_name)
+        return
+
+    if not settings.NOTIFICATION_SERVICE_URL:
+        logger.debug("notification_skipped_no_url", tool=tool_name)
         return
 
     try:
