@@ -15,11 +15,13 @@ class ExportFormat(str, Enum):
     YAML = "yaml"
     CSV = "csv"
     ZIP = "zip"
+    DOCX = "docx"
+    PPTX = "pptx"
 
 
 # Maps each artifact type to its allowed export formats.
 ARTIFACT_TYPE_EXPORT_FORMATS: dict[str, list[ExportFormat]] = {
-    "document":        [ExportFormat.PDF, ExportFormat.MARKDOWN],
+    "document":        [ExportFormat.PDF, ExportFormat.MARKDOWN, ExportFormat.DOCX, ExportFormat.PPTX],
     "manifest":        [ExportFormat.JSON, ExportFormat.YAML],
     "template_bundle": [ExportFormat.ZIP],
     "dataset_snapshot":[ExportFormat.JSON, ExportFormat.CSV],
