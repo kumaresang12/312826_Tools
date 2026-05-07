@@ -15,11 +15,16 @@ services:
       - MINIO_SECRET_KEY=reinvention_ai
       - MINIO_BUCKET_NAME=artifacts-us-east
       - MCP_URL=http://mcp-server:8025
+      - KAFKA_BOOTSTRAP_SERVERS=control-tower-kafka:9092
+      - KAFKA_TOPIC_PREFIX=tools
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+    networks:
+      - tools-network
+      - control-tower_default
     volumes:
       - .:/app
 
@@ -35,6 +40,8 @@ services:
       - postgres_data:/var/lib/postgresql/data
     ports:
       - '6025:5432'
+    networks:
+      - tools-network
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U reinvention_ai']
       interval: 5s
@@ -50,6 +57,8 @@ services:
     volumes:
       - redis_data:/data
     command: redis-server --appendonly yes
+    networks:
+      - tools-network
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
@@ -106,6 +115,8 @@ services:
       - LLM_API_KEY=${LLM_API_KEY}
       - LLM_MODEL=${LLM_MODEL}
       - LLM_TEMPERATURE=1
+      - KAFKA_BOOTSTRAP_SERVERS=control-tower-kafka:9092
+      - KAFKA_TOPIC_PREFIX=tools
 
       # ── Keycloak Auth ──
       - KEYCLOAK_URL=https://reinventionai-sandbox.accenture.com/keycloak
@@ -116,6 +127,20 @@ services:
       - KEYCLOAK_JWKS_URL=https://reinventionai-sandbox.accenture.com/keycloak/realms/eng-sandbox1/protocol/openid-connect/certs
       - VERIFY_TOKEN_SIGNATURE=false
       - MCP_AUTH_ENABLED=false
+    networks:
+      - tools-network
+      - control-tower_default
+
+networks:
+  tools-network:
+    driver: bridge
+    name: reinvention-tools-network
+
+  ## TODO: will be changed later after devops deployment is done
+  control-tower_default:
+    external: true
+    name: 312826_control-tower_default
+
 
 volumes:
   postgres_data:

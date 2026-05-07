@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Path, HTTPException, status, Response
+from fastapi import APIRouter, Depends, Query, Path, HTTPException, status, Response, Request
 from typing import List, Optional
 from datetime import datetime, timezone
 
@@ -39,14 +39,17 @@ def get_admin_service(db_session: AsyncSession = Depends(get_db)):
 )
 async def register_tool(
     request: ToolRegistrationRequest,
+    http_request: Request,
     service: AdminService = Depends(get_admin_service),
 ):
     """
     Register a new MCP tool or a new version of an existing tool.
     Tool ID must follow naming convention (reinvention_ai_tools.<domain>.<action>).
     """
+    _auth = http_request.headers.get("authorization", "").split()
+    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
     try:
-        return await service.register_tool(request)
+        return await service.register_tool(request, jwt_token=_jwt)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
@@ -84,6 +87,47 @@ async def get_tool_registration(
         )
     return result
 
+#<<<<<<< feat/RIAI-2538-kafka-deployment
+#@router.post(
+#    "/tools/{tool_id}/versions/{version}:deprecate", 
+#    response_model=DeprecateToolResponse,
+#    summary="Deprecate tool version"
+#)
+#async def deprecate_tool(
+#    request: DeprecateToolRequest,
+#    http_request: Request,
+#    tool_id: str = Path(...),
+#    version: str = Path(...),
+#    service: AdminService = Depends(get_admin_service),
+#):
+#    """Mark tool version as deprecated (not recommended for use)."""
+#    _auth = http_request.headers.get("authorization", "").split()
+#    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
+#    try:
+#        return await service.deprecate_tool(tool_id, version, request, jwt_token=_jwt)
+#    except ValueError as e:
+#        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+#@router.post(
+#    "/tools/{tool_id}/versions/{version}:retire", 
+#    response_model=RetireToolResponse,
+#    summary="Retire tool version"
+#)
+#async def retire_tool(
+#    request: RetireToolRequest,
+#    http_request: Request,
+#    tool_id: str = Path(...),
+#    version: str = Path(...),
+#    service: AdminService = Depends(get_admin_service),
+#):
+#    """Retire tool version (no longer functional)."""
+#    _auth = http_request.headers.get("authorization", "").split()
+#    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
+#    try:
+#        return await service.retire_tool(tool_id, version, request, jwt_token=_jwt)
+#    except ValueError as e:
+#        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+#=======
 # @router.post(
 #     "/tools/{tool_id}/versions/{version}:deprecate", 
 #     response_model=DeprecateToolResponse,
@@ -117,6 +161,7 @@ async def get_tool_registration(
 #         return await service.retire_tool(tool_id, version, request)
 #     except ValueError as e:
 #         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+#>>>>>>> dev
 
 # @router.get(
 #     "/tenants/{tenant_id}/toolsSettings", 
@@ -143,6 +188,18 @@ async def get_tool_registration(
 #     """Update tenant-specific tool configuration."""
 #     return await service.update_tenant_settings(tenant_id, request)
 
+#<<<<<<< feat/RIAI-2538-kafka-deployment
+#@router.post(
+#    "/tenants/{tenant_id}/toolsSettings/killSwitch",
+#    summary="Enable/disable tenant kill switch"
+#)
+#async def update_kill_switch(
+#    request: UpdateKillSwitchRequest,
+#    http_request: Request,
+#    tenant_id: str = Path(...),
+#    service: AdminService = Depends(get_admin_service),
+#):
+#=======
 # @router.post(
 #     "/tenants/{tenant_id}/toolsSettings/killSwitch",
 #     summary="Enable/disable tenant kill switch"
@@ -152,8 +209,11 @@ async def get_tool_registration(
 #     tenant_id: str = Path(...),
 #     service: AdminService = Depends(get_admin_service),
 # ):
+#>>>>>>> dev
     """Emergency control to disable all tool execution for a tenant."""
-    return await service.update_kill_switch(tenant_id, request)
+    _auth = http_request.headers.get("authorization", "").split()
+    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
+    return await service.update_kill_switch(tenant_id, request, jwt_token=_jwt)
 
 # @router.get(
 #     "/tenants/{tenant_id}/toolsUsage", 
@@ -227,6 +287,51 @@ async def get_tool_registration(
 #     except ValueError as e:
 #         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
+#<<<<<<< feat/RIAI-2538-kafka-deployment
+#@router.post(
+#    "/tools/invoke",
+#    response_model=ToolInvokeResponse,
+#    summary="Invoke a tool and create an artifact"
+#)
+#async def invoke_tool(
+#    request: ToolInvokeRequest,
+#    http_request: Request,
+#    service: AdminService = Depends(get_admin_service)
+#):
+#    """
+#    Directly invoke a tool, verify schema, and create an artifact from results.
+#    """
+#    _auth = http_request.headers.get("authorization", "").split()
+#    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
+#    try:
+#        return await service.invoke_tool(request, jwt_token=_jwt)
+#    except ValueError as e:
+#        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+#    except Exception as e:
+#        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+#@router.post(
+#    "/tools/invoke-api",
+#    response_model=ToolInvokeResponse,
+#    summary="Invoke a tool and create an artifact via API call"
+#)
+#async def invoke_tool_api(
+#    request: ToolInvokeRequest,
+#    http_request: Request,
+#    service: AdminService = Depends(get_admin_service)
+#):
+#    """
+#    Directly invoke a tool, verify schema, and create an artifact by making an actual HTTP request to the Artifacts API.
+#    """
+#    _auth = http_request.headers.get("authorization", "").split()
+#    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
+#    try:
+#        return await service.invoke_tool_api(request, jwt_token=_jwt)
+#    except ValueError as e:
+#        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+#    except Exception as e:
+#        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+#=======
 # @router.post(
 #     "/tools/invoke",
 #     response_model=ToolInvokeResponse,
@@ -264,4 +369,5 @@ async def get_tool_registration(
 #         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 #     except Exception as e:
 #         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+#>>>>>>> dev
 
