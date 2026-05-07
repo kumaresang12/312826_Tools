@@ -10,19 +10,19 @@ from reinvention_ai_tools.backend.schemas.admin_schemas import (
     ToolRegistrationResponse,
     ToolListResponse,
     ToolStatus,
-    TenantSettingsResponse,
-    UpdateTenantSettingsRequest,
-    UsageStatisticsResponse,
-    UsageHistoryResponse,
-    DiagnosticBundleRequest,
-    DiagnosticBundleResponse,
-    DeprecateToolRequest,
-    DeprecateToolResponse,
-    RetireToolRequest,
-    RetireToolResponse,
-    UpdateKillSwitchRequest,
-    ToolInvokeRequest,
-    ToolInvokeResponse
+    # TenantSettingsResponse,
+    # UpdateTenantSettingsRequest,
+    # UsageStatisticsResponse,
+    # UsageHistoryResponse,
+    # DiagnosticBundleRequest,
+    # DiagnosticBundleResponse,
+    # DeprecateToolRequest,
+    # DeprecateToolResponse,
+    # RetireToolRequest,
+    # RetireToolResponse,
+    # UpdateKillSwitchRequest,
+    # ToolInvokeRequest,
+    # ToolInvokeResponse
 )
 
 router = APIRouter()
@@ -87,199 +87,287 @@ async def get_tool_registration(
         )
     return result
 
-@router.post(
-    "/tools/{tool_id}/versions/{version}:deprecate", 
-    response_model=DeprecateToolResponse,
-    summary="Deprecate tool version"
-)
-async def deprecate_tool(
-    request: DeprecateToolRequest,
-    http_request: Request,
-    tool_id: str = Path(...),
-    version: str = Path(...),
-    service: AdminService = Depends(get_admin_service),
-):
-    """Mark tool version as deprecated (not recommended for use)."""
-    _auth = http_request.headers.get("authorization", "").split()
-    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
-    try:
-        return await service.deprecate_tool(tool_id, version, request, jwt_token=_jwt)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+#<<<<<<< feat/RIAI-2538-kafka-deployment
+#@router.post(
+#    "/tools/{tool_id}/versions/{version}:deprecate", 
+#    response_model=DeprecateToolResponse,
+#    summary="Deprecate tool version"
+#)
+#async def deprecate_tool(
+#    request: DeprecateToolRequest,
+#    http_request: Request,
+#    tool_id: str = Path(...),
+#    version: str = Path(...),
+#    service: AdminService = Depends(get_admin_service),
+#):
+#    """Mark tool version as deprecated (not recommended for use)."""
+#    _auth = http_request.headers.get("authorization", "").split()
+#    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
+#    try:
+#        return await service.deprecate_tool(tool_id, version, request, jwt_token=_jwt)
+#    except ValueError as e:
+#        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
-@router.post(
-    "/tools/{tool_id}/versions/{version}:retire", 
-    response_model=RetireToolResponse,
-    summary="Retire tool version"
-)
-async def retire_tool(
-    request: RetireToolRequest,
-    http_request: Request,
-    tool_id: str = Path(...),
-    version: str = Path(...),
-    service: AdminService = Depends(get_admin_service),
-):
-    """Retire tool version (no longer functional)."""
-    _auth = http_request.headers.get("authorization", "").split()
-    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
-    try:
-        return await service.retire_tool(tool_id, version, request, jwt_token=_jwt)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+#@router.post(
+#    "/tools/{tool_id}/versions/{version}:retire", 
+#    response_model=RetireToolResponse,
+#    summary="Retire tool version"
+#)
+#async def retire_tool(
+#    request: RetireToolRequest,
+#    http_request: Request,
+#    tool_id: str = Path(...),
+#    version: str = Path(...),
+#    service: AdminService = Depends(get_admin_service),
+#):
+#    """Retire tool version (no longer functional)."""
+#    _auth = http_request.headers.get("authorization", "").split()
+#    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
+#    try:
+#        return await service.retire_tool(tool_id, version, request, jwt_token=_jwt)
+#    except ValueError as e:
+#        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+#=======
+# @router.post(
+#     "/tools/{tool_id}/versions/{version}:deprecate", 
+#     response_model=DeprecateToolResponse,
+#     summary="Deprecate tool version"
+# )
+# async def deprecate_tool(
+#     request: DeprecateToolRequest,
+#     tool_id: str = Path(...),
+#     version: str = Path(...),
+#     service: AdminService = Depends(get_admin_service),
+# ):
+#     """Mark tool version as deprecated (not recommended for use)."""
+#     try:
+#         return await service.deprecate_tool(tool_id, version, request)
+#     except ValueError as e:
+#         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
-@router.get(
-    "/tenants/{tenant_id}/toolsSettings", 
-    response_model=TenantSettingsResponse,
-    summary="Get tenant tool settings"
-)
-async def get_tenant_settings(
-    tenant_id: str = Path(..., description="Tenant ID", example="acme"),
-    service: AdminService = Depends(get_admin_service),
-):
-    """Retrieve tenant-specific tool configuration."""
-    return await service.get_tenant_settings(tenant_id)
+# @router.post(
+#     "/tools/{tool_id}/versions/{version}:retire", 
+#     response_model=RetireToolResponse,
+#     summary="Retire tool version"
+# )
+# async def retire_tool(
+#     request: RetireToolRequest,
+#     tool_id: str = Path(...),
+#     version: str = Path(...),
+#     service: AdminService = Depends(get_admin_service),
+# ):
+#     """Retire tool version (no longer functional)."""
+#     try:
+#         return await service.retire_tool(tool_id, version, request)
+#     except ValueError as e:
+#         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+#>>>>>>> dev
 
-@router.put(
-    "/tenants/{tenant_id}/toolsSettings", 
-    response_model=TenantSettingsResponse,
-    summary="Update tenant tool settings"
-)
-async def update_tenant_settings(
-    request: UpdateTenantSettingsRequest,
-    tenant_id: str = Path(...),
-    service: AdminService = Depends(get_admin_service),
-):
-    """Update tenant-specific tool configuration."""
-    return await service.update_tenant_settings(tenant_id, request)
+# @router.get(
+#     "/tenants/{tenant_id}/toolsSettings", 
+#     response_model=TenantSettingsResponse,
+#     summary="Get tenant tool settings"
+# )
+# async def get_tenant_settings(
+#     tenant_id: str = Path(..., description="Tenant ID", example="acme"),
+#     service: AdminService = Depends(get_admin_service),
+# ):
+#     """Retrieve tenant-specific tool configuration."""
+#     return await service.get_tenant_settings(tenant_id)
 
-@router.post(
-    "/tenants/{tenant_id}/toolsSettings/killSwitch",
-    summary="Enable/disable tenant kill switch"
-)
-async def update_kill_switch(
-    request: UpdateKillSwitchRequest,
-    http_request: Request,
-    tenant_id: str = Path(...),
-    service: AdminService = Depends(get_admin_service),
-):
+# @router.put(
+#     "/tenants/{tenant_id}/toolsSettings", 
+#     response_model=TenantSettingsResponse,
+#     summary="Update tenant tool settings"
+# )
+# async def update_tenant_settings(
+#     request: UpdateTenantSettingsRequest,
+#     tenant_id: str = Path(...),
+#     service: AdminService = Depends(get_admin_service),
+# ):
+#     """Update tenant-specific tool configuration."""
+#     return await service.update_tenant_settings(tenant_id, request)
+
+#<<<<<<< feat/RIAI-2538-kafka-deployment
+#@router.post(
+#    "/tenants/{tenant_id}/toolsSettings/killSwitch",
+#    summary="Enable/disable tenant kill switch"
+#)
+#async def update_kill_switch(
+#    request: UpdateKillSwitchRequest,
+#    http_request: Request,
+#    tenant_id: str = Path(...),
+#    service: AdminService = Depends(get_admin_service),
+#):
+#=======
+# @router.post(
+#     "/tenants/{tenant_id}/toolsSettings/killSwitch",
+#     summary="Enable/disable tenant kill switch"
+# )
+# async def update_kill_switch(
+#     request: UpdateKillSwitchRequest,
+#     tenant_id: str = Path(...),
+#     service: AdminService = Depends(get_admin_service),
+# ):
+#>>>>>>> dev
     """Emergency control to disable all tool execution for a tenant."""
     _auth = http_request.headers.get("authorization", "").split()
     _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
     return await service.update_kill_switch(tenant_id, request, jwt_token=_jwt)
 
-@router.get(
-    "/tenants/{tenant_id}/toolsUsage", 
-    response_model=UsageStatisticsResponse,
-    summary="Get tenant tool usage statistics"
-)
-async def get_tenant_usage(
-    tenant_id: str = Path(...),
-    start_date: Optional[datetime] = Query(None, description="Start date for usage window"),
-    end_date: Optional[datetime] = Query(None, description="End date for usage window"),
-    granularity: str = Query("daily", description="Time granularity for aggregation"),
-    service: AdminService = Depends(get_admin_service),
-):
-    """Retrieve tool usage metrics for a tenant."""
-    try:
-        return await service.get_tenant_usage(tenant_id, start_date, end_date, granularity)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+# @router.get(
+#     "/tenants/{tenant_id}/toolsUsage", 
+#     response_model=UsageStatisticsResponse,
+#     summary="Get tenant tool usage statistics"
+# )
+# async def get_tenant_usage(
+#     tenant_id: str = Path(...),
+#     start_date: Optional[datetime] = Query(None, description="Start date for usage window"),
+#     end_date: Optional[datetime] = Query(None, description="End date for usage window"),
+#     granularity: str = Query("daily", description="Time granularity for aggregation"),
+#     service: AdminService = Depends(get_admin_service),
+# ):
+#     """Retrieve tool usage metrics for a tenant."""
+#     try:
+#         return await service.get_tenant_usage(tenant_id, start_date, end_date, granularity)
+#     except ValueError as e:
+#         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
-@router.get(
-    "/tenants/{tenant_id}/toolsUsage/history", 
-    response_model=UsageHistoryResponse,
-    summary="Get historical usage data"
-)
-async def get_tenant_usage_history(
-    tenant_id: str = Path(...),
-    metric: str = Query(..., description="Metric to retrieve"),
-    start_date: datetime = Query(..., description="Start date"),
-    end_date: datetime = Query(..., description="End date"),
-    granularity: str = Query("daily", description="Time granularity"),
-    service: AdminService = Depends(get_admin_service),
-):
-    """Retrieve time-series usage data for trends and billing."""
-    try:
-        return await service.get_tenant_usage_history(tenant_id, metric, start_date, end_date, granularity)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+# @router.get(
+#     "/tenants/{tenant_id}/toolsUsage/history", 
+#     response_model=UsageHistoryResponse,
+#     summary="Get historical usage data"
+# )
+# async def get_tenant_usage_history(
+#     tenant_id: str = Path(...),
+#     metric: str = Query(..., description="Metric to retrieve"),
+#     start_date: datetime = Query(..., description="Start date"),
+#     end_date: datetime = Query(..., description="End date"),
+#     granularity: str = Query("daily", description="Time granularity"),
+#     service: AdminService = Depends(get_admin_service),
+# ):
+#     """Retrieve time-series usage data for trends and billing."""
+#     try:
+#         return await service.get_tenant_usage_history(tenant_id, metric, start_date, end_date, granularity)
+#     except ValueError as e:
+#         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
-@router.post(
-    "/support/diagnostics", 
-    response_model=DiagnosticBundleResponse, 
-    status_code=status.HTTP_202_ACCEPTED,
-    summary="Generate diagnostic bundle"
-)
-async def generate_diagnostic_bundle(
-    request: DiagnosticBundleRequest,
-    service: AdminService = Depends(get_admin_service),
-):
-    """Generate diagnostic bundle for support/debugging."""
-    try:
-        return await service.generate_diagnostic_bundle(request)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+# @router.post(
+#     "/support/diagnostics", 
+#     response_model=DiagnosticBundleResponse, 
+#     status_code=status.HTTP_202_ACCEPTED,
+#     summary="Generate diagnostic bundle"
+# )
+# async def generate_diagnostic_bundle(
+#     request: DiagnosticBundleRequest,
+#     service: AdminService = Depends(get_admin_service),
+# ):
+#     """Generate diagnostic bundle for support/debugging."""
+#     try:
+#         return await service.generate_diagnostic_bundle(request)
+#     except ValueError as e:
+#         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
-@router.get(
-    "/support/diagnostics/{bundle_id}/download",
-    summary="Download diagnostic bundle"
-)
-async def download_diagnostic_bundle(
-    bundle_id: str = Path(..., description="Bundle ID"),
-    service: AdminService = Depends(get_admin_service),
-):
-    """Download generated diagnostic bundle (ZIP file)."""
-    try:
-        content = await service.download_diagnostic_bundle(bundle_id)
-        return Response(
-            content=content, 
-            media_type="application/zip",
-            headers={"Content-Disposition": f"attachment; filename=diagnostic_{bundle_id}.zip"}
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+# @router.get(
+#     "/support/diagnostics/{bundle_id}/download",
+#     summary="Download diagnostic bundle"
+# )
+# async def download_diagnostic_bundle(
+#     bundle_id: str = Path(..., description="Bundle ID"),
+#     service: AdminService = Depends(get_admin_service),
+# ):
+#     """Download generated diagnostic bundle (ZIP file)."""
+#     try:
+#         content = await service.download_diagnostic_bundle(bundle_id)
+#         return Response(
+#             content=content, 
+#             media_type="application/zip",
+#             headers={"Content-Disposition": f"attachment; filename=diagnostic_{bundle_id}.zip"}
+#         )
+#     except ValueError as e:
+#         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
-@router.post(
-    "/tools/invoke",
-    response_model=ToolInvokeResponse,
-    summary="Invoke a tool and create an artifact"
-)
-async def invoke_tool(
-    request: ToolInvokeRequest,
-    http_request: Request,
-    service: AdminService = Depends(get_admin_service)
-):
-    """
-    Directly invoke a tool, verify schema, and create an artifact from results.
-    """
-    _auth = http_request.headers.get("authorization", "").split()
-    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
-    try:
-        return await service.invoke_tool(request, jwt_token=_jwt)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+#<<<<<<< feat/RIAI-2538-kafka-deployment
+#@router.post(
+#    "/tools/invoke",
+#    response_model=ToolInvokeResponse,
+#    summary="Invoke a tool and create an artifact"
+#)
+#async def invoke_tool(
+#    request: ToolInvokeRequest,
+#    http_request: Request,
+#    service: AdminService = Depends(get_admin_service)
+#):
+#    """
+#    Directly invoke a tool, verify schema, and create an artifact from results.
+#    """
+#    _auth = http_request.headers.get("authorization", "").split()
+#    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
+#    try:
+#        return await service.invoke_tool(request, jwt_token=_jwt)
+#    except ValueError as e:
+#        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+#    except Exception as e:
+#        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
-@router.post(
-    "/tools/invoke-api",
-    response_model=ToolInvokeResponse,
-    summary="Invoke a tool and create an artifact via API call"
-)
-async def invoke_tool_api(
-    request: ToolInvokeRequest,
-    http_request: Request,
-    service: AdminService = Depends(get_admin_service)
-):
-    """
-    Directly invoke a tool, verify schema, and create an artifact by making an actual HTTP request to the Artifacts API.
-    """
-    _auth = http_request.headers.get("authorization", "").split()
-    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
-    try:
-        return await service.invoke_tool_api(request, jwt_token=_jwt)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+#@router.post(
+#    "/tools/invoke-api",
+#    response_model=ToolInvokeResponse,
+#    summary="Invoke a tool and create an artifact via API call"
+#)
+#async def invoke_tool_api(
+#    request: ToolInvokeRequest,
+#    http_request: Request,
+#    service: AdminService = Depends(get_admin_service)
+#):
+#    """
+#    Directly invoke a tool, verify schema, and create an artifact by making an actual HTTP request to the Artifacts API.
+#    """
+#    _auth = http_request.headers.get("authorization", "").split()
+#    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
+#    try:
+#        return await service.invoke_tool_api(request, jwt_token=_jwt)
+#    except ValueError as e:
+#        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+#    except Exception as e:
+#        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+#=======
+# @router.post(
+#     "/tools/invoke",
+#     response_model=ToolInvokeResponse,
+#     summary="Invoke a tool and create an artifact"
+# )
+# async def invoke_tool(
+#     request: ToolInvokeRequest,
+#     service: AdminService = Depends(get_admin_service)
+# ):
+#     """
+#     Directly invoke a tool, verify schema, and create an artifact from results.
+#     """
+#     try:
+#         return await service.invoke_tool(request)
+#     except ValueError as e:
+#         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+#     except Exception as e:
+#         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+# @router.post(
+#     "/tools/invoke-api",
+#     response_model=ToolInvokeResponse,
+#     summary="Invoke a tool and create an artifact via API call"
+# )
+# async def invoke_tool_api(
+#     request: ToolInvokeRequest,
+#     service: AdminService = Depends(get_admin_service)
+# ):
+#     """
+#     Directly invoke a tool, verify schema, and create an artifact by making an actual HTTP request to the Artifacts API.
+#     """
+#     try:
+#         return await service.invoke_tool_api(request)
+#     except ValueError as e:
+#         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+#     except Exception as e:
+#         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+#>>>>>>> dev
 

@@ -25,6 +25,8 @@ from .services.auth import (
 )
 from reinvention_ai_tools.config import settings
 
+import structlog
+
 __version__ = "0.1.0"
 
 # Logger used by MCP SDK streamable HTTP; we filter noisy ClosedResourceError after client disconnect
@@ -105,12 +107,20 @@ class _KeycloakAuthMiddleware:
                     auth_value or None,
                     required_roles=settings.MCP_REQUIRED_ROLES,
                 )
-                # Extract raw token for downstream OBO exchange
+                # Extract raw token for downstream use (notifications, OBO exchange)
                 raw_token = ""
-                if is_auth_enabled() and auth_value:
+                if auth_value:
                     parts = auth_value.split(" ", 1)
                     if len(parts) == 2 and parts[0].lower() == "bearer":
-                        raw_token = parts[1]                
+                        raw_token = parts[1]
+                # When auth is disabled but a token is present, decode it
+                # unverified to get real user claims for downstream services.
+                if not is_auth_enabled() and raw_token:
+                    from .services.auth import decode_token
+                    try:
+                        payload = decode_token(raw_token)
+                    except Exception:
+                        pass
                 set_auth_context(payload, raw_token)
             except AuthenticationError as exc:
                 # If auth is disabled, this won't be reached (authenticate_request returns placeholder)
@@ -193,20 +203,43 @@ def _build_tool_meta(tool: Tool) -> dict[str, Any]:
 
 def _register_registry_tools() -> None:
     """Register tools from the registry with FastMCP, with auth + idempotency wrapper."""
+    import asyncio
     import functools
     import logging
+
+    from .services.notification_publisher import publish_tool_completion_notification, _background_tasks
+    from .services.auth import get_auth_token
     
     _logger = logging.getLogger(__name__)
     
     for tool in registry.list():
         original_fn = tool.function
         tool_name = tool.name
+        _notify_on_completion = tool.notify_on_completion
         
         @functools.wraps(original_fn)
-        async def _idempotent_wrapper(*args, _original_fn=original_fn, _tool_name=tool_name, **kwargs):
+        async def _idempotent_wrapper(*args, _original_fn=original_fn, _tool_name=tool_name, _notify=_notify_on_completion, **kwargs):
+            # ── Extract trace context from kwargs (ctx dict or top-level) ──
+            _trace_id = None
+            _idem_key = None
+            ctx_arg = kwargs.get("ctx")
+            if isinstance(ctx_arg, dict):
+                _trace_id = ctx_arg.get("trace_id")
+                _idem_key = ctx_arg.get("idempotency_key")
+            elif hasattr(ctx_arg, "trace_id"):
+                _trace_id = getattr(ctx_arg, "trace_id", None)
+                _idem_key = getattr(ctx_arg, "idempotency_key", None)
+            _ctx_vars: dict[str, str] = {"tool_name": _tool_name}
+            if _trace_id:
+                _ctx_vars["trace_id"] = _trace_id
+            if _idem_key:
+                _ctx_vars["idempotency_key"] = _idem_key
+            structlog.contextvars.bind_contextvars(**_ctx_vars)
+
             # ── Auth gate (runs BEFORE idempotency) ──────────────
             auth_user = get_auth_user()
             if auth_user is None and is_auth_enabled():
+                structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 raise AuthenticationError(
                     401, "unauthorized", "Missing or invalid Authorization header"
                 )
@@ -218,8 +251,13 @@ def _register_registry_tools() -> None:
             checker = IdempotencyChecker(_tool_name, arguments)
             cached = await checker.get_cached()
             if cached is not None:
-                _logger.info(f"MCP idempotency hit for tool '{_tool_name}'")
+                _logger.info(
+                    f"MCP idempotency hit for tool '{_tool_name}'"
+                    f" trace_id={_trace_id} idempotency_key={_idem_key}"
+                )
+                structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 return cached.get("result")
+
 
             # Extract ExecutionContext fields if the tool receives a ctx argument
             _ctx = kwargs.get("ctx") or (args[0] if args else None)
@@ -296,6 +334,7 @@ def _register_registry_tools() -> None:
             except Exception:
                 pass
 
+
             result_to_cache = result
             if hasattr(result, "model_dump"):
                 result_to_cache = result.model_dump()
@@ -303,6 +342,33 @@ def _register_registry_tools() -> None:
                 result_to_cache = result.dict()
             
             await checker.cache({"result": result_to_cache, "tool_name": _tool_name})
+
+            # ── Fire-and-forget success notification ──────────────
+            if _notify and auth_user:
+                raw_token = get_auth_token() or ""
+                if raw_token:
+                    _bucket = None
+                    _key = None
+                    if isinstance(result_to_cache, dict):
+                        _bucket = result_to_cache.get("bucket")
+                        _key = result_to_cache.get("key")
+                    elif hasattr(result, "bucket"):
+                        _bucket = getattr(result, "bucket", None)
+                        _key = getattr(result, "key", None)
+                    task = asyncio.create_task(
+                        publish_tool_completion_notification(
+                            tool_name=_tool_name,
+                            elapsed_seconds=elapsed,
+                            auth_claims=auth_user,
+                            raw_token=raw_token,
+                            bucket=_bucket,
+                            key=_key,
+                            success=True,
+                        )
+                    )
+                    _background_tasks.add(task)
+                    task.add_done_callback(_background_tasks.discard)
+
             return result
         
         # FastMCP's tool() decorator registers the tool with the server.
@@ -345,9 +411,17 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
     tool_name = tool_instance.NAMESPACE
 
     async def _entry(ctx: ExecutionContext) -> ToolResult:
+        _trace_id = ctx.trace_id
+        _idem_key = ctx.idempotency_key
+        _ctx_vars: dict[str, str] = {"tool_name": tool_name, "idempotency_key": _idem_key}
+        if _trace_id:
+            _ctx_vars["trace_id"] = _trace_id
+        structlog.contextvars.bind_contextvars(**_ctx_vars)
+
         # ── Auth gate (runs BEFORE idempotency) ──────────────
         auth_user = get_auth_user()
         if auth_user is None and is_auth_enabled():
+            structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
             raise AuthenticationError(
                 401, "unauthorized", "Missing or invalid Authorization header"
             )
@@ -363,7 +437,11 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
         checker = IdempotencyChecker(tool_name, arguments)
         cached = await checker.get_cached()
         if cached is not None:
-            _logger.info(f"MCP idempotency hit for standard tool '{tool_name}'")
+            _logger.info(
+                f"MCP idempotency hit for standard tool '{tool_name}'"
+                f" trace_id={_trace_id} idempotency_key={_idem_key}"
+            )
+            structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
             cached_result = cached.get("result")
             if isinstance(cached_result, dict):
                 return ToolResult(**cached_result)
@@ -388,6 +466,7 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
                     jwt_token=_jwt,
                 ),
                 payload={"tool_id": tool_name},
+
             )
         except Exception:
             pass
@@ -416,6 +495,7 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
                 pass
             raise
 
+
         _latency_ms = int((time.monotonic() - _start) * 1000)
         try:
             await send_event(
@@ -438,6 +518,7 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
             )
         except Exception:
             pass
+
 
         result_to_cache = result
         if hasattr(result, "model_dump"):
@@ -493,6 +574,7 @@ def run_server(
     if transport in ("streamable-http", "http"):
         kwargs: dict[str, Any] = {
             "path": path,
+            #"json_response": True, # converting the mcp to SSE transport from streamable-http, we need to disable the json_response to allow streaming responses. The mcp protocol messages are still JSON objects, but they are sent as text/event-stream with SSE framing instead of application/json.
             "stateless_http": True,
             "middleware": [
                 Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),

@@ -1,9 +1,18 @@
-name: "Tools API Build and Deploy"
-run-name: "Tools API Build and Deploy | env=${{ github.event.inputs.environment || 'n/a' }}"
+name: Tools API Build and Deploy
+run-name: Tools API Build and Deploy | env=${{ github.event.inputs.environment || 'n/a' }} | deploy=${{ github.event.inputs.deploy || 'false' }}
 
-# Placeholder workflow to enable Run Workflow button in GitHub Actions.
-# Replace with api.yml content when ready to configure the real pipeline.
 on:
+  # Trigger CI/CD when tools API code changes on this branch.
+  #push:
+  #branches:
+  #  - main
+  #paths:
+  #  - '.github/workflows/api.yml'
+  #  - 'src/reinvention_ai_tools/backend/**'
+  #  - 'docker/Dockerfile.api'
+  #  - '!**.md'
+
+  # Manual trigger for controlled deployments.
   workflow_dispatch:
     inputs:
       environment:
@@ -29,10 +38,84 @@ on:
         type: boolean
         default: false
 
+# =============================================================================
+# Required Permissions for GITHUB_TOKEN
+# =============================================================================
+permissions:
+  contents: write
+  id-token: write
+  actions: read
+
 jobs:
-  placeholder:
-    name: Placeholder
-    runs-on: ubuntu-latest
-    steps:
-      - name: Not yet configured
-        run: echo "API workflow is a placeholder. Full configuration coming soon."
+  # ============================================
+  # JOB: BUILD AND DEPLOY TOOLS API
+  # ============================================
+  # Invokes the centralized reusable workflow from the CI/CD repository.
+  # Handles:
+  #   1. Python setup / lint / tests (tests are skipped here)
+  #   2. Docker image build and push to ECR
+  #   3. Kubernetes deployment to EKS tools namespace
+  # ============================================
+  build-and-deploy-api:
+    name: Build & Deploy Tools API
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-k8s-build-deploy.yml@dev
+    with:
+      # Working directory where the application source code is located.
+      working-directory: "."
+
+      # Target environment determines GitHub Environment + AWS account/region.
+      environment: ${{ inputs.environment }}
+
+      # Skip tests for now to keep pipeline focused on build/deploy.
+      skip-tests: true
+
+      # Python / dependency / lint config.
+      python-version: "3.12"
+      install-method: editable
+      requirements-file: requirements.txt
+      lint-paths: "src tests"
+      coverage-threshold: "0"
+
+      # ECR / Docker build settings for Tools API image.
+      ecr-repository: "reinvention-ai/tools-api"
+      dockerfile: docker/Dockerfile.api
+      docker-context: "."
+      image-tag: ${{ github.sha }}
+
+      # Kubernetes deployment config for API workload.
+      deploy: ${{ inputs.deploy }}
+      k8s-namespace: "tools"
+      k8s-manifests-path: k8s/
+      k8s-deployment-name: tools-api
+      image-placeholder: reinvention-ai/tools-api:latest
+      use-kustomize: true
+
+      # SSM parameter mapping (ENV_VAR_NAME=/ssm/path).
+      # The reusable workflow resolves these from /{environment}/... and substitutes
+      # placeholders in manifests via envsubst.
+      ssm-parameters: |
+        ENVIRONMENT_URL=/riai/environment/base_url
+        LITELLM_DB_URL=/riai/litellm/host
+        DEFAULT_LITELLM_PROXY_URL=/riai/litellm/url
+        MINIO_ENDPOINT=/riai/minio/api_subdomain
+        MINIO_PUBLIC_ENDPOINT=/riai/minio/api_subdomain
+        MILVUS_URL=/riai/milvus/endpoint
+        REDIS_HOST=/riai/redis/url
+        DB_HOST=/riai/aurora/cluster_endpoint
+        DB_NAME=/riai/aurora/database_name
+        DB_USER=/riai/aurora/master_username
+        DB_PASSWORD=/riai/aurora/master_password
+        MINIO_ACCESS_KEY=/riai/minio/access_key
+        MINIO_SECRET_KEY=/riai/minio/secret_key
+        LLM_API_KEY=/riai/litellm/keys/key-tools-tenant1
+        KEYCLOAK_URL=/riai/canvas/keycloak/url
+        REALM=/riai/canvas/keycloak/realm
+        EXPECTED_AUDIENCE=/riai/canvas/keycloak/backend_client_id
+        KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
+        KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
+        KEYCLOAK_CLIENT_SECRET=/riai/tools/keycloak/backend_client_secret
+        ANTHROPIC_API_KEY=/riai/litellm/antropic_api_key
+        ANTHROPIC_ENDPOINT_URL=/riai/litellm/antropic_endpoint_url
+
+      # Preview deployment without applying resources when true.
+      dry-run: ${{ inputs.dry-run }}
