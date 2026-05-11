@@ -330,22 +330,30 @@ def _register_registry_tools() -> None:
 
             # ── Fire-and-forget success notification ──────────────
             if _notify and auth_user:
-                _bucket = None
-                _key = None
-                if isinstance(result_to_cache, dict):
-                    _bucket = result_to_cache.get("bucket")
-                    _key = result_to_cache.get("key")
-                elif hasattr(result, "bucket"):
-                    _bucket = getattr(result, "bucket", None)
-                    _key = getattr(result, "key", None)
-                schedule_notification(
-                    tool_name=_tool_name,
-                    elapsed_seconds=(time.monotonic() - _start),
-                    auth_claims=auth_user,
-                    success=True,
-                    bucket=_bucket,
-                    key=_key,
-                )
+                raw_token = get_auth_token() or ""
+                if raw_token:
+                    _bucket = None
+                    _key = None
+                    if isinstance(result_to_cache, dict):
+                        _bucket = result_to_cache.get("bucket")
+                        _key = result_to_cache.get("key")
+                    elif hasattr(result, "bucket"):
+                        _bucket = getattr(result, "bucket", None)
+                        _key = getattr(result, "key", None)
+                    elapsed = time.monotonic() - _start
+                    task = asyncio.create_task(
+                        publish_tool_completion_notification(
+                            tool_name=_tool_name,
+                            elapsed_seconds=elapsed,
+                            auth_claims=auth_user,
+                            raw_token=raw_token,
+                            bucket=_bucket,
+                            key=_key,
+                            success=True,
+                        )
+                    )
+                    _background_tasks.add(task)
+                    task.add_done_callback(_background_tasks.discard)
 
             return result
         

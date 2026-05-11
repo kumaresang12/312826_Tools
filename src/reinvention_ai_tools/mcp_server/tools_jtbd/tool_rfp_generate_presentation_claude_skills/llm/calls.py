@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from typing import Any
 
 import structlog
 from pathlib import Path
 import httpx
+
+from reinvention_ai_tools.mcp_server.services.llm_usage_events import (
+    LLMUsageEventContext,
+    emit_llm_usage_event,
+    extract_foundry_usage_details,
+)
 
 from reinvention_ai_tools.mcp_server.services.llm_usage_events import (
     LLMUsageEventContext,
@@ -227,6 +234,7 @@ async def extract_context_with_llm(
     temperature: float,
     max_tokens: int,
     observability_context: LLMUsageEventContext | None = None,
+    observability_context: LLMUsageEventContext | None = None,
 ) -> str:
     """Use Claude via standard LiteLLM API to extract a concise executive briefing from evidence.
 
@@ -252,7 +260,7 @@ async def extract_context_with_llm(
     )
 
     collected_text: list[str] = []
-    usage_data: dict[str, Any] = {}
+    response: Any | None = None
     started_at = time.monotonic()
     call_context = (
         observability_context.with_updates(operation_name="extract_context_with_llm")
@@ -264,30 +272,16 @@ async def extract_context_with_llm(
             model=resolved_model,
             max_tokens=max_tokens,
             temperature=temperature,
-            messages=[
-                {"role": "system", "content": CONTEXT_EXTRACTION_SYSTEM},
-                {"role": "user", "content": prompt_text},
-            ],
-            stream=True,
-            stream_options={"include_usage": True},
-        )
-        async for chunk in stream:
-            # The final chunk carries usage when stream_options.include_usage=True
-            if chunk.usage:
-                usage_data = {
-                    "input_tokens": getattr(chunk.usage, "prompt_tokens", None),
-                    "output_tokens": getattr(chunk.usage, "completion_tokens", None),
-                    "total_tokens": getattr(chunk.usage, "total_tokens", None),
-                }
-            if chunk.id:
-                usage_data.setdefault("request_id", chunk.id)
-            delta = chunk.choices[0].delta if chunk.choices else None
-            if delta and delta.content:
-                collected_text.append(delta.content)
+            system=CONTEXT_EXTRACTION_SYSTEM,
+            messages=[{"role": "user", "content": prompt_text}],
+        ) as stream:
+            async for text in stream.text_stream:
+                collected_text.append(text)
+            response = await stream.get_final_message()
     except Exception as exc:
         await emit_llm_usage_event(
             context=call_context,
-            provider="litellm",
+            provider="ms_foundry",
             model_name=resolved_model,
             request_id=None,
             status="failure",
@@ -306,7 +300,21 @@ async def extract_context_with_llm(
         )
         raise
 
-    # Extract usage from the final stream chunk (when available via stream_options).
+    usage_details = extract_foundry_usage_details(response=response, requested_model=resolved_model)
+    await emit_llm_usage_event(
+        context=call_context,
+        provider="ms_foundry",
+        model_name=usage_details["model_name"],
+        request_id=usage_details["request_id"],
+        status="success",
+        latency_ms=int((time.monotonic() - started_at) * 1000),
+        input_tokens=usage_details["input_tokens"],
+        output_tokens=usage_details["output_tokens"],
+        total_tokens=usage_details["total_tokens"],
+        cost_usd=usage_details["cost_usd"],
+        cost_status=usage_details["cost_status"],
+    )
+
     raw_text = "".join(collected_text)
     latency_ms = int((time.monotonic() - started_at) * 1000)
 
@@ -343,6 +351,7 @@ async def generate_file_with_skills(
     tools: list[dict[str, str]] | None = None,
     default_filename: str = "claude_skills_output",
     continuation_message: str = "Please continue and finish generating the output file.",
+    observability_context: LLMUsageEventContext | None = None,
     observability_context: LLMUsageEventContext | None = None,
 ) -> tuple[bytes, str]:
     client = await _get_anthropic_client()
@@ -410,7 +419,7 @@ async def generate_file_with_skills(
         except Exception as exc:
             await emit_llm_usage_event(
                 context=call_context,
-                provider="litellm_passthrough",
+                provider="ms_foundry",
                 model_name=resolved_model,
                 request_id=None,
                 status="failure",
@@ -428,7 +437,7 @@ async def generate_file_with_skills(
         usage_details = extract_foundry_usage_details(response=response_local, requested_model=resolved_model)
         await emit_llm_usage_event(
             context=call_context,
-            provider="litellm_passthrough",
+            provider="ms_foundry",
             model_name=usage_details["model_name"],
             request_id=usage_details["request_id"],
             status="success",
@@ -447,6 +456,7 @@ async def generate_file_with_skills(
 
     # ── Initial call (streaming to avoid 10-min SDK hard limit) ──────
     try:
+        response = await _run_stream_call(stream_kwargs=call_kwargs, phase="initial")
         response = await _run_stream_call(stream_kwargs=call_kwargs, phase="initial")
         logger.info(
             "skills_initial_response",
@@ -520,6 +530,11 @@ async def generate_file_with_skills(
         )
 
         try:
+            response = await _run_stream_call(
+                stream_kwargs=cont_kwargs,
+                phase="continuation",
+                continuation_index=continuation_count,
+            )
             response = await _run_stream_call(
                 stream_kwargs=cont_kwargs,
                 phase="continuation",

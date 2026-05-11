@@ -11,10 +11,7 @@ import structlog
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
-from reinvention_ai_tools.mcp_server.services.llm_usage_events import (
-    build_llm_usage_event_context,
-    emit_llm_usage_event,
-)
+from reinvention_ai_tools.mcp_server.services.llm_usage_events import build_llm_usage_event_context
 from reinvention_ai_tools.mcp_server.schemas.schema_loader import load_schemas_from_folder
 from reinvention_ai_tools.mcp_server.tools.standard import ExecutionContext, ToolBase, ToolResult
 from reinvention_ai_tools.storage.minio_client import build_download_url, get_object_bytes, upload_bytes

@@ -5,10 +5,7 @@ import json
 import logging
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from types import MappingProxyType
 from typing import Any, Mapping
-
-from reinvention_ai_tools.mcp_server.services.auth import get_auth_token
 
 logger = logging.getLogger(__name__)
 
@@ -64,19 +61,14 @@ class LLMUsageEventContext:
     source_event_id: str | None = None
     idempotency_key: str | None = None
     user_id: str | None = None
-    jwt_token: str | None = None
-    metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.metadata, MappingProxyType):
-            object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
+    metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def with_updates(self, **updates: Any) -> "LLMUsageEventContext":
         merged_metadata = dict(self.metadata)
         extra_metadata = updates.pop("metadata", None)
         if extra_metadata:
             merged_metadata.update(dict(extra_metadata))
-        return replace(self, metadata=MappingProxyType(merged_metadata), **updates)
+        return replace(self, metadata=merged_metadata, **updates)
 
 
 def build_llm_usage_event_context(
@@ -89,10 +81,6 @@ def build_llm_usage_event_context(
     metadata: Mapping[str, Any] | None = None,
 ) -> LLMUsageEventContext:
     auth_claims = getattr(execution_context, "auth_claims", None) or {}
-    jwt_token = (
-        get_auth_token()
-        or None
-    )
     return LLMUsageEventContext(
         tenant_id=_coerce_non_empty_str(getattr(execution_context, "tenant_id", None)),
         module_name=module_name,
@@ -104,8 +92,7 @@ def build_llm_usage_event_context(
         source_event_id=source_event_id or _coerce_non_empty_str(getattr(execution_context, "idempotency_key", None)),
         idempotency_key=_coerce_non_empty_str(getattr(execution_context, "idempotency_key", None)),
         user_id=_extract_user_id(auth_claims),
-        jwt_token=jwt_token,
-        metadata=MappingProxyType(dict(metadata or {})),
+        metadata=dict(metadata or {}),
     )
 
 
@@ -119,13 +106,6 @@ def extract_litellm_usage_details(
     cost = response_data.get("response_cost")
     if cost is None:
         cost = response_data.get("cost")
-    if cost is None and response_headers:
-        header_cost = response_headers.get("x-litellm-response-cost")
-        if header_cost is not None:
-            try:
-                cost = float(header_cost)
-            except (TypeError, ValueError):
-                pass
     return {
         "request_id": _coerce_non_empty_str(response_data.get("id")) or _request_id_from_headers(response_headers),
         "model_name": _coerce_non_empty_str(response_data.get("model")) or requested_model,
@@ -231,13 +211,10 @@ async def emit_llm_usage_event(
     cost_usd: Any,
     cost_status: str,
     error_type: str | None = None,
-    jwt_token: str | None = None,
     metadata: Mapping[str, Any] | None = None,
 ) -> None:
     if context is None:
         return
-
-    jwt_token = jwt_token or (context.jwt_token if context else None)
 
     merged_metadata = dict(context.metadata)
     if metadata:
@@ -298,7 +275,6 @@ async def emit_llm_usage_event(
                 latency_ms=max(0, latency_ms),
                 token_count=total_tokens if total_tokens is not None and total_tokens >= 0 else None,
                 source=context.module_name,
-                jwt_token=jwt_token,
             ),
             payload=json.loads(json.dumps(payload, default=str)),
             key=context.run_id or context.trace_id or context.tenant_id,
