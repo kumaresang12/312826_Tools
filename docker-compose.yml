@@ -16,7 +16,7 @@ services:
       - MINIO_BUCKET_NAME=artifacts-us-east
       - MCP_URL=http://mcp-server:8025
       - KAFKA_BOOTSTRAP_SERVERS=control-tower-kafka:9092
-      - KAFKA_TOPIC_PREFIX=tools
+      - KAFKA_TOPIC_PREFIX=tools      
     depends_on:
       db:
         condition: service_healthy
@@ -116,7 +116,7 @@ services:
       - LLM_MODEL=${LLM_MODEL}
       - LLM_TEMPERATURE=1
       - KAFKA_BOOTSTRAP_SERVERS=control-tower-kafka:9092
-      - KAFKA_TOPIC_PREFIX=tools
+      - KAFKA_TOPIC_PREFIX=tools      
 
       # ── Keycloak Auth ──
       - KEYCLOAK_URL=https://reinventionai-sandbox.accenture.com/keycloak
