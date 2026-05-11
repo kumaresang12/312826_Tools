@@ -120,3 +120,46 @@ async def test_async_chat_completion_emits_failure_event_on_http_error():
     assert payload_sent["provider"] == "litellm"
     assert payload_sent["status"] == "failure"
     assert payload_sent["error_type"] == "HTTPStatusError"
+
+
+@pytest.mark.asyncio
+async def test_async_chat_completion_extracts_cost_from_header():
+    """LiteLLM returns cost in x-litellm-response-cost header, not in body."""
+    context = LLMUsageEventContext(
+        tenant_id="tenant-1",
+        module_name="tools",
+        operation_name="test_header_cost",
+        tool_id="tools.test",
+        trace_id="11111111-1111-1111-1111-111111111111",
+    )
+    payload = {
+        "id": "chatcmpl-abc",
+        "model": "gpt-5.1-chat",
+        "choices": [{"message": {"content": "4", "role": "assistant"}}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
+    }
+    mock_send_event = AsyncMock()
+    fake_event_library = SimpleNamespace(
+        EventContext=lambda **kwargs: SimpleNamespace(**kwargs),
+        send_event=mock_send_event,
+    )
+
+    with patch(
+        "reinvention_ai_tools.mcp_server.tools_jtbd.llm_http_client.httpx.AsyncClient",
+        side_effect=lambda *args, **kwargs: _FakeAsyncClient(
+            response=_FakeResponse(
+                payload,
+                headers={"x-litellm-response-cost": "0.00042", "x-request-id": "chatcmpl-abc"},
+            )
+        ),
+    ), patch.dict(sys.modules, {"event_library": fake_event_library}):
+        await async_chat_completion(
+            model="azure/gpt-5.1-chat",
+            messages=[{"role": "user", "content": "2+2"}],
+            api_base="https://example.test",
+            observability_context=context,
+        )
+
+    payload_sent = mock_send_event.await_args.kwargs["payload"]
+    assert payload_sent["cost_usd"] == 0.00042
+    assert payload_sent["cost_status"] == "available"

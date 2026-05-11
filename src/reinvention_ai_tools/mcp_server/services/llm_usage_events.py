@@ -106,6 +106,13 @@ def extract_litellm_usage_details(
     cost = response_data.get("response_cost")
     if cost is None:
         cost = response_data.get("cost")
+    if cost is None and response_headers:
+        header_cost = response_headers.get("x-litellm-response-cost")
+        if header_cost is not None:
+            try:
+                cost = float(header_cost)
+            except (TypeError, ValueError):
+                pass
     return {
         "request_id": _coerce_non_empty_str(response_data.get("id")) or _request_id_from_headers(response_headers),
         "model_name": _coerce_non_empty_str(response_data.get("model")) or requested_model,
