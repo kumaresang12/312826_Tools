@@ -355,6 +355,7 @@ def _register_registry_tools() -> None:
                     elif hasattr(result, "bucket"):
                         _bucket = getattr(result, "bucket", None)
                         _key = getattr(result, "key", None)
+                    elapsed = time.monotonic() - _start
                     task = asyncio.create_task(
                         publish_tool_completion_notification(
                             tool_name=_tool_name,

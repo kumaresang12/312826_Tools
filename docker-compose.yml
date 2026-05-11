@@ -141,7 +141,7 @@ services:
       - LLM_MODEL=${LLM_MODEL}
       - LLM_TEMPERATURE=1
       - KAFKA_BOOTSTRAP_SERVERS=control-tower-kafka:9092
-      - KAFKA_TOPIC_PREFIX=tools
+      - KAFKA_TOPIC_PREFIX=tools      
 
       # ── Keycloak Auth ──
       - KEYCLOAK_URL=https://reinventionai-sandbox.accenture.com/keycloak

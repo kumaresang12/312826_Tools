@@ -14,10 +14,17 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+
+from reinvention_ai_tools.mcp_server.services.llm_usage_events import (
+    LLMUsageEventContext,
+    emit_llm_usage_event,
+    extract_litellm_usage_details,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,11 +50,29 @@ class _Choice:
 
 
 @dataclass
+class _Usage:
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+
+
+@dataclass
 class _CompletionResponse:
     choices: list[_Choice] = field(default_factory=list)
+    id: str = ""
+    model: str = ""
+    usage: _Usage = field(default_factory=_Usage)
+    response_cost: float | str | None = None
+    request_id: str = ""
 
     @classmethod
-    def from_json(cls, data: dict[str, Any]) -> "_CompletionResponse":
+    def from_json(
+        cls,
+        data: dict[str, Any],
+        *,
+        request_id: str = "",
+        default_model: str = "",
+    ) -> "_CompletionResponse":
         choices: list[_Choice] = []
         for raw in data.get("choices", []):
             msg = raw.get("message") or {}
@@ -61,7 +86,19 @@ class _CompletionResponse:
                     finish_reason=str(raw.get("finish_reason") or "stop"),
                 )
             )
-        return cls(choices=choices)
+        usage = data.get("usage") or {}
+        return cls(
+            choices=choices,
+            id=str(data.get("id") or request_id or ""),
+            model=str(data.get("model") or default_model or ""),
+            usage=_Usage(
+                prompt_tokens=int(usage.get("prompt_tokens")) if usage.get("prompt_tokens") is not None else None,
+                completion_tokens=int(usage.get("completion_tokens")) if usage.get("completion_tokens") is not None else None,
+                total_tokens=int(usage.get("total_tokens")) if usage.get("total_tokens") is not None else None,
+            ),
+            response_cost=data.get("response_cost") if data.get("response_cost") is not None else data.get("cost"),
+            request_id=request_id,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -78,6 +115,7 @@ async def async_chat_completion(
     api_base: str = "",
     api_version: str = "",
     team_id: str = "",
+    observability_context: LLMUsageEventContext | None = None,
     # Accepted for call-site compatibility but not used
     custom_llm_provider: str | None = None,
     **_kwargs: Any,
@@ -126,8 +164,51 @@ async def async_chat_completion(
     if max_tokens is not None:
         body["max_tokens"] = max_tokens
 
+    started_at = time.monotonic()
     async with httpx.AsyncClient(timeout=_DEFAULT_TIMEOUT) as client:
-        response = await client.post(url, headers=headers, json=body)
-        response.raise_for_status()
-        return _CompletionResponse.from_json(response.json())
+        try:
+            response = await client.post(url, headers=headers, json=body)
+            response.raise_for_status()
+        except Exception as exc:
+            await emit_llm_usage_event(
+                context=observability_context,
+                provider="litellm",
+                model_name=actual_model,
+                request_id=None,
+                status="failure",
+                latency_ms=int((time.monotonic() - started_at) * 1000),
+                input_tokens=None,
+                output_tokens=None,
+                total_tokens=None,
+                cost_usd="NA",
+                cost_status="not_available",
+                error_type=type(exc).__name__,
+            )
+            raise
+
+        response_data = response.json()
+        usage_details = extract_litellm_usage_details(
+            response_data=response_data,
+            response_headers=response.headers,
+            requested_model=actual_model,
+        )
+        await emit_llm_usage_event(
+            context=observability_context,
+            provider="litellm",
+            model_name=usage_details["model_name"],
+            request_id=usage_details["request_id"],
+            status="success",
+            latency_ms=int((time.monotonic() - started_at) * 1000),
+            input_tokens=usage_details["input_tokens"],
+            output_tokens=usage_details["output_tokens"],
+            total_tokens=usage_details["total_tokens"],
+            cost_usd=usage_details["cost_usd"],
+            cost_status=usage_details["cost_status"],
+            metadata={"team_id": team_id or None},
+        )
+        return _CompletionResponse.from_json(
+            response_data,
+            request_id=usage_details["request_id"] or "",
+            default_model=usage_details["model_name"] or actual_model,
+        )
 

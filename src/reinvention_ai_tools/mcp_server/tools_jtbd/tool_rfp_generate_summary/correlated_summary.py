@@ -30,6 +30,7 @@ try:
     _HAS_XLRD = True
 except ImportError:
     _HAS_XLRD = False
+from reinvention_ai_tools.mcp_server.services.llm_usage_events import build_llm_usage_event_context
 from reinvention_ai_tools.mcp_server.schemas.schema_loader import load_schemas_from_folder
 from reinvention_ai_tools.storage.minio_client import build_download_url, get_object_bytes, upload_bytes
 from reinvention_ai_tools.mcp_server.tools.standard import ExecutionContext, ToolBase, ToolResult
@@ -1096,6 +1097,7 @@ async def _extract_claims_with_llm(
     temperature: float,
     api_base: str = "",
     api_version: str = "",
+    observability_context=None,
 ) -> list[dict[str, Any]]:
     return await _extract_claims_with_llm_impl(
         model=model,
@@ -1118,6 +1120,7 @@ async def _extract_claims_with_llm(
         log_dir=Path(_CORRELATED_SUMMARY_ERROR_LOG_DIR).resolve(),
         claim_error_log_filename=_CLAIM_EXTRACTION_ERROR_LOG,
         litellm_debug_filename=_LITELLM_DEBUG_LOG,
+        observability_context=observability_context,
     )
 
 
@@ -1235,6 +1238,7 @@ async def _generate_structured_summary_with_llm(
     max_tokens: int = 2000,
     api_base: str = "",
     api_version: str = "",
+    observability_context=None,
 ) -> str:
     if not evidence_items or not model or not api_key:
         return ""
@@ -1252,6 +1256,7 @@ async def _generate_structured_summary_with_llm(
         sanitize_for_content_policy=lambda t, max_chars: llm_helpers.sanitize_for_content_policy(t, max_chars=max_chars),
         is_content_policy_error=llm_helpers.is_content_policy_error,
         logger=logger,
+        observability_context=observability_context,
     )
 
 
@@ -1570,6 +1575,7 @@ async def _generate_proposal_deck_blueprint_llm(
     max_tokens: int = 8192,
     api_base: str = "",
     api_version: str = "",
+    observability_context=None,
 ) -> dict[str, Any] | None:
     """Wrapper: implementation moved to `tool_rfp_generate_summary.llm.calls`."""
     if not (input_text.strip() and model and api_key):
@@ -1598,6 +1604,7 @@ async def _generate_proposal_deck_blueprint_llm(
             logger=logger,
             log_dir=Path(_CORRELATED_SUMMARY_ERROR_LOG_DIR).resolve(),
             final_llm_call_log_filename=_FINAL_LLM_CALL_LOG,
+            observability_context=observability_context,
         )
     except Exception as exc:
         prompt_preview = input_text[:15000] + "..." if len(input_text) > 15000 else input_text
@@ -2107,6 +2114,11 @@ class CorrelatedSummaryTool(ToolBase):
             "on",
         }
         tenant_id = str(params.get("tenant_id") or ctx.tenant_id or "acme").strip() or "acme"
+        llm_observability_context = build_llm_usage_event_context(
+            execution_context=ctx,
+            tool_id=self.NAMESPACE,
+            metadata={"tool_namespace": self.NAMESPACE},
+        )
         # Keep default aligned with declarative MCP input schema:
         # `mcp_server/schemas/tools.rfp.generateSummary.input.yaml`
         filename = str(params.get("filename") or "proposal_summary.pptx").strip()
@@ -2225,6 +2237,7 @@ class CorrelatedSummaryTool(ToolBase):
                             max_tokens=2000,
                             api_base=api_base,
                             api_version=api_version,
+                            observability_context=llm_observability_context,
                         )
                         or ""
                     ).strip()
@@ -2242,6 +2255,7 @@ class CorrelatedSummaryTool(ToolBase):
                         temperature=temperature,
                         api_base=api_base,
                         api_version=api_version,
+                        observability_context=llm_observability_context,
                     )
                     if extracted:
                         claims.extend(extracted)
@@ -2390,6 +2404,7 @@ class CorrelatedSummaryTool(ToolBase):
                     max_tokens=8192,
                     api_base=api_base,
                     api_version=api_version,
+                    observability_context=llm_observability_context,
                 )
             except Exception as exc:
                 logger.warning("proposal_deck_blueprint_llm_failed", error=str(exc))
