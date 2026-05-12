@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Query, Path, HTTPException, status, Response, Request
 from typing import List, Optional
 from datetime import datetime, timezone
+import logging
 
 from reinvention_ai_tools.backend.services.admin_service import AdminService
 from reinvention_ai_tools.backend.db_operations.database import get_db
@@ -27,6 +28,8 @@ from reinvention_ai_tools.backend.schemas.admin_schemas import (
 
 router = APIRouter()
 
+logger = logging.getLogger(__name__)
+
 # Dependency to get AdminService
 def get_admin_service(db_session: AsyncSession = Depends(get_db)):
     return AdminService(db_session)
@@ -49,10 +52,14 @@ async def register_tool(
     _auth = http_request.headers.get("authorization", "").split()
     _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
     try:
-        return await service.register_tool(request, jwt_token=_jwt)
+        result = await service.register_tool(request)
+        logger.info("Tool registered: tool_id=%s version=%s", request.tool_id, request.version)
+        return result
     except ValueError as e:
+        logger.warning("Tool registration rejected: tool_id=%s version=%s error=%s", request.tool_id, request.version, str(e))
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     except Exception as e:
+        logger.exception("Tool registration failed: tool_id=%s version=%s error=%s", request.tool_id, request.version, str(e))
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="An internal error occurred")
 
 @router.get(
@@ -66,7 +73,17 @@ async def list_tools(
     service: AdminService = Depends(get_admin_service),
 ):
     """List all registered MCP tools (all versions or specific tool)."""
-    return await service.list_tools(tool_id=tool_id, status=status)
+    try:
+        result = await service.list_tools(tool_id=tool_id, status=status)
+        count = len(result.tools) if hasattr(result, "tools") else "?"
+        logger.info(
+            "Tools listed: filter_tool_id=%s filter_status=%s count=%s",
+            tool_id, status, count,
+        )
+        return result
+    except Exception as e:
+        logger.exception("Failed to list tools: filter_tool_id=%s error=%s", tool_id, str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="An internal error occurred")
 
 @router.get(
     "/tools/{tool_id}/versions/{version}", 
@@ -74,17 +91,23 @@ async def list_tools(
     summary="Get tool registration details"
 )
 async def get_tool_registration(
-    tool_id: str = Path(..., description="Tool ID (MCP namespace)", example="tools.rfp.parseProposal"),
-    version: str = Path(..., description="Tool version (SemVer)", pattern=r'^\d+\.\d+\.\d+$', example="1.0.0"),
+    tool_id: str = Path(..., description="Tool ID (MCP namespace)", examples="tools.rfp.parseProposal"),
+    version: str = Path(..., description="Tool version (SemVer)", pattern=r'^\d+\.\d+\.\d+$', examples="1.0.0"),
     service: AdminService = Depends(get_admin_service),
 ):
     """Retrieve full tool registration (schema, metadata)."""
-    result = await service.get_tool_registration(tool_id, version)
+    try:
+        result = await service.get_tool_registration(tool_id, version)
+    except Exception as e:
+        logger.exception("Failed to get tool registration: tool_id=%s version=%s error=%s", tool_id, version, str(e))
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="An internal error occurred")
     if not result:
+        logger.warning("Tool not found: tool_id=%s version=%s", tool_id, version)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Tool {tool_id} version {version} not found"
         )
+    logger.info("Tool registration retrieved: tool_id=%s version=%s", tool_id, version)
     return result
 
 #<<<<<<< feat/RIAI-2538-kafka-deployment

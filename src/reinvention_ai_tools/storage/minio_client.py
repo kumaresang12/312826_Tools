@@ -184,7 +184,7 @@ def copy_file_into_artifact(
     Copy object from temp-storage bucket to permanent bucket after validation.
     """
     client = _get_legacy_client()
-    print("content_uri >>>", content_uri)
+    logger.debug("copy_file_into_artifact", content_uri=content_uri)
 
     clean_uri = content_uri.split("?")[0]
     parsed_url = urlparse(clean_uri)
@@ -211,10 +211,9 @@ def copy_file_into_artifact(
     # Validation
     try:
         client.stat_object(source_bucket, source_object)
-        print(f"Validation Success: {source_object} exists in {source_bucket}")
+        logger.debug("source object validated", object=source_object, bucket=source_bucket)
     except S3Error as e:
-        print("S3Error in s3Client >>>>", str(e))
-        print("S3Error in s3Client e.code >>>>", e.code)
+        logger.warning("S3Error validating source object", code=e.code, error=str(e))
         if e.code == "InvalidBucketName":
             raise HTTPException(
                 status_code=404,
@@ -232,14 +231,14 @@ def copy_file_into_artifact(
             )
 
     content_hash = compute_sha256(source_bucket, source_object)
-    print(f"Content SHA-256: {content_hash}")
+    logger.debug("content hash computed", sha256=content_hash)
 
     dest_bucket = ensure_bucket()
 
     filename = unquote(path_parts[-1])
     dest_object_name = object_name_override or f"{tenant_id}/{artifact_type}/{filename}"
 
-    print(f"Copying to {dest_bucket}/{dest_object_name}")
+    logger.debug("copying object", dest_bucket=dest_bucket, dest_object=dest_object_name)
 
     try:
         client.copy_object(
@@ -269,7 +268,7 @@ def delete_temp_artifact(content_uri: str):
     - http://localhost:9001/browser/...
     """
     client = _get_legacy_client()
-    print("delete_temp_artifact → content_uri:", content_uri)
+    logger.debug("delete_temp_artifact", content_uri=content_uri)
 
     # Remove query params
     clean_uri = content_uri.split("?")[0]
@@ -278,7 +277,7 @@ def delete_temp_artifact(content_uri: str):
 
     # Explicitly block MinIO Console URLs
     if parsed_url.path.startswith("/browser/"):
-        print("Skipping delete — browser URL detected")
+        logger.debug("skipping delete — browser URL detected", content_uri=content_uri)
         return
 
     # Normalize path
@@ -286,13 +285,13 @@ def delete_temp_artifact(content_uri: str):
     path_parts = path.split("/")
 
     if len(path_parts) < 2:
-        print("Invalid content_uri, skipping delete:", content_uri)
+        logger.warning("invalid content_uri, skipping delete", content_uri=content_uri)
         return
 
     source_bucket = path_parts[0]
     source_object = unquote("/".join(path_parts[1:]))
 
-    print(f"Deleting temp object → {source_bucket}/{source_object}")
+    logger.debug("deleting temp object", bucket=source_bucket, object=source_object)
 
     try:
         client.stat_object(source_bucket, source_object)
@@ -302,15 +301,17 @@ def delete_temp_artifact(content_uri: str):
             object_name=source_object
         )
 
-        print(f"Deleted temp file → {source_bucket}/{source_object}")
+        logger.info("temp file deleted", bucket=source_bucket, object=source_object)
 
     except S3Error as e:
         if e.code == "NoSuchKey":
-            print(f"Temp file already deleted → {source_bucket}/{source_object}")
+            logger.debug("temp file already deleted", bucket=source_bucket, object=source_object)
         else:
-            print(
-                "WARNING: Artifact created but temp cleanup failed:",
-                str(e)
+            logger.warning(
+                "artifact created but temp cleanup failed",
+                error=str(e),
+                bucket=source_bucket,
+                object=source_object,
             )
 
 
