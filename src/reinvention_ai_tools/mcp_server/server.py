@@ -28,6 +28,9 @@ import structlog
 
 __version__ = "0.1.0"
 
+# Module-level logger — used by both _register_registry_tools and register_standard_tool
+_logger = logging.getLogger(__name__)
+
 # Logger used by MCP SDK streamable HTTP; we filter noisy ClosedResourceError after client disconnect
 _MCP_STREAMABLE_HTTP_LOGGER = "mcp.server.streamable_http"
 
@@ -203,7 +206,6 @@ def _build_tool_meta(tool: Tool) -> dict[str, Any]:
 def _register_registry_tools() -> None:
     """Register tools from the registry with FastMCP, with auth + idempotency wrapper."""
     import functools
-    import logging
 
     from .services.tool_lifecycle import (
         emit_tool_completed,
@@ -212,9 +214,9 @@ def _register_registry_tools() -> None:
         resolve_tenant_id,
         schedule_notification,
     )
-    
-    _logger = logging.getLogger(__name__)
-    
+    from .services.notification_publisher import publish_tool_completion_notification, _background_tasks
+    from .services.auth import get_auth_token
+
     for tool in registry.list():
         original_fn = tool.function
         tool_name = tool.name
@@ -281,8 +283,8 @@ def _register_registry_tools() -> None:
             cached = await checker.get_cached()
             if cached is not None:
                 _logger.info(
-                    f"MCP idempotency hit for tool '{_tool_name}'"
-                    f" trace_id={_trace_id} idempotency_key={_idem_key}"
+                    "MCP idempotency hit: tool=%s trace_id=%s idempotency_key=%s",
+                    _tool_name, _trace_id, _idem_key,
                 )
                 structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 return cached.get("result")
@@ -434,8 +436,8 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
         cached = await checker.get_cached()
         if cached is not None:
             _logger.info(
-                f"MCP idempotency hit for standard tool '{tool_name}'"
-                f" trace_id={_trace_id} idempotency_key={_idem_key}"
+                "MCP idempotency hit: tool=%s trace_id=%s idempotency_key=%s",
+                tool_name, _trace_id, _idem_key,
             )
             structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
             cached_result = cached.get("result")
