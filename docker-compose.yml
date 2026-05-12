@@ -17,6 +17,28 @@ services:
       - MCP_URL=http://mcp-server:8025
       - KAFKA_BOOTSTRAP_SERVERS=control-tower-kafka:9092
       - KAFKA_TOPIC_PREFIX=tools
+      
+      # Core
+      - OTEL_SERVICE_NAME=tools
+      - OTEL_TRACES_EXPORTER=otlp
+      - OTEL_METRICS_EXPORTER=otlp
+      - OTEL_LOGS_EXPORTER=otlp
+      
+      # Exporter
+      - OTEL_EXPORTER_OTLP_ENDPOINT="http://otel-collector:4317"
+      - OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+      
+      # Resource Attributes (metadata)
+      - OTEL_RESOURCE_ATTRIBUTES=service.namespace=reinvention-ai,deployment.environment=production
+      
+      # Logging
+      - OTEL_LOG_LEVEL=info
+      - OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED=true
+      - OTEL_PYTHON_LOG_LEVEL=info
+      
+      # Python Instrumentations
+      - OTEL_PYTHON_INSTRUMENTATIONS=httpx,fastapi,sqlalchemy,redis
+      - OTEL_PYTHON_INSTRUMENTATION_HTTPX_CAPTURE_HEADERS_SANITIZE_FIELDS=authorization,cookie,x-api-key,x-auth-token
     depends_on:
       db:
         condition: service_healthy
