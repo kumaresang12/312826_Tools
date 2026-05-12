@@ -145,6 +145,7 @@ class AdminService:
     async def list_tools(self, tool_id: Optional[str] = None, status: Optional[ToolStatus] = None) -> ToolListResponse:
         """List all registered MCP tools with optional filtering."""
         tools = await self.db.list_tools(tool_id, status)
+        logger.info("List tools response count before summarization: %d", len(tools))
         
         def semver_key(v):
             try:
@@ -560,7 +561,7 @@ class AdminService:
         try:
             validate(instance=request.payload, schema=tool.input_schema)
         except ValidationError as e:
-            print("Input validation failed:", e.message)
+            logger.warning("Input validation failed: tool_id=%s error=%s", request.tool_id, e.message)
             raise ValueError(f"Input validation failed: {e.message}")
 
         _start = time.monotonic()

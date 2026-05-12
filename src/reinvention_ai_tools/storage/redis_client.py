@@ -7,9 +7,12 @@ clients for Redis operations.
 
 from typing import Optional
 
+import logging
 import redis
 import redis.asyncio as aioredis
 from reinvention_ai_tools.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class RedisClient:
@@ -37,7 +40,7 @@ class RedisClient:
 
     def exists(self, key: str) -> bool:
         """Check if a key exists"""
-        print("Exists >>>", key)
+        logger.debug("Redis exists check: key=%s", key)
         return self.client.exists(key) > 0
 
     def delete(self, key: str) -> bool:
