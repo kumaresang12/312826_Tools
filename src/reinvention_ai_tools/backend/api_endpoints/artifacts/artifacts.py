@@ -174,7 +174,7 @@ async def create_artifact_version(
             tenant_id=tenant_id,
             region=region,
         )
-        logger.info("Version created: tenant=%s artifact_id=%s version=%s", tenant_id, canonical_artifact_id, request.version)
+        logger.info("Version created: tenant=%s artifact_id=%s version=%s", tenant_id, canonical_artifact_id, request.new_version)
         return result
     except HTTPException:
         raise
@@ -262,7 +262,7 @@ async def soft_delete_artifact(
         )
         logger.info(
             "Artifact soft-deleted: tenant=%s artifact_id=%s reason=%s",
-            tenant_id, canonical_artifact_id, request.reason,
+            tenant_id, canonical_artifact_id, request.deletion_reason,
         )
         return result
     except HTTPException:
