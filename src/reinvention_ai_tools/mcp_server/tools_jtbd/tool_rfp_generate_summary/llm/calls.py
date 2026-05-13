@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from reinvention_ai_tools.mcp_server.services.llm_usage_events import LLMUsageEventContext
 from reinvention_ai_tools.mcp_server.tools_jtbd.llm_http_client import async_chat_completion as acompletion
 
 
@@ -169,6 +170,7 @@ async def extract_claims_with_llm(
     log_dir: Path,
     claim_error_log_filename: str,
     litellm_debug_filename: str,
+    observability_context: LLMUsageEventContext | None = None,
 ) -> list[dict[str, Any]]:
     source_id = str(evidence.get("source_id", "unknown"))
     raw_text = str(evidence.get("raw_text", ""))
@@ -208,6 +210,11 @@ async def extract_claims_with_llm(
         completion_kwargs["api_base"] = api_base
     if api_version:
         completion_kwargs["api_version"] = api_version
+    if observability_context:
+        completion_kwargs["observability_context"] = observability_context.with_updates(
+            operation_name="extract_claims_with_llm",
+            metadata={"source_id": source_id},
+        )
 
     try:
         response = await acompletion(**completion_kwargs)
@@ -286,6 +293,7 @@ async def generate_structured_summary_with_llm(
     sanitize_for_content_policy: Callable[[str, int], str],
     is_content_policy_error: Callable[[Exception], bool],
     logger,
+    observability_context: LLMUsageEventContext | None = None,
 ) -> str:
     evidence_parts: list[str] = []
     visual_hints: list[str] = []
@@ -353,6 +361,11 @@ Process the data above and generate the markdown report accordingly."""
             completion_kwargs["api_base"] = api_base
         if api_version:
             completion_kwargs["api_version"] = api_version
+        if observability_context:
+            completion_kwargs["observability_context"] = observability_context.with_updates(
+                operation_name="generate_structured_summary_with_llm",
+                metadata={"source_type": source_type},
+            )
         response = await acompletion(**completion_kwargs)
         return str(response.choices[0].message.content or "").strip()
 
@@ -390,6 +403,7 @@ async def run_excel_analysis_llm(
     litellm_model: Callable[[str, str, str | None], str],
     litellm_provider_from_model: Callable[[str], str],
     logger,
+    observability_context: LLMUsageEventContext | None = None,
 ) -> str:
     """Run an Excel analysis prompt through the configured LLM; returns analysis text or empty string."""
     if not model or not api_key:
@@ -416,6 +430,10 @@ async def run_excel_analysis_llm(
             completion_kwargs["api_base"] = api_base
         if api_version:
             completion_kwargs["api_version"] = api_version
+        if observability_context:
+            completion_kwargs["observability_context"] = observability_context.with_updates(
+                operation_name="run_excel_analysis_llm",
+            )
         response = await acompletion(**completion_kwargs)
         content = str(response.choices[0].message.content or "").strip()
         return content if content else ""
@@ -447,6 +465,7 @@ async def generate_proposal_deck_blueprint_llm(
     logger,
     log_dir: Path,
     final_llm_call_log_filename: str,
+    observability_context: LLMUsageEventContext | None = None,
 ) -> dict[str, Any] | None:
     if not (input_text.strip() and model and api_key):
         return None
@@ -471,6 +490,11 @@ async def generate_proposal_deck_blueprint_llm(
             kwargs["api_base"] = api_base
         if api_version:
             kwargs["api_version"] = api_version
+        if observability_context:
+            kwargs["observability_context"] = observability_context.with_updates(
+                operation_name="generate_proposal_deck_blueprint_llm",
+                metadata={"call_type": call_type},
+            )
         response = await acompletion(**kwargs)
         content = str(response.choices[0].message.content or "").strip()
         log_final_llm_call(

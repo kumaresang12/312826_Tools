@@ -11,6 +11,7 @@ import structlog
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
+from reinvention_ai_tools.mcp_server.services.llm_usage_events import build_llm_usage_event_context
 from reinvention_ai_tools.mcp_server.schemas.schema_loader import load_schemas_from_folder
 from reinvention_ai_tools.mcp_server.tools.standard import ExecutionContext, ToolBase, ToolResult
 from reinvention_ai_tools.storage.minio_client import build_download_url, get_object_bytes, upload_bytes
@@ -290,6 +291,11 @@ class ClaudeSkillsPresentationTool(ToolBase):
         model_env = os.getenv("ANTHROPIC_FOUNDRY_MODEL") or os.getenv("CLAUDE_FOUNDRY_MODEL") or ""
         temperature = float(params.get("temperature", 0.4))
         max_tokens = int(params.get("max_tokens", 16384))
+        llm_observability_context = build_llm_usage_event_context(
+            execution_context=ctx,
+            tool_id=self.NAMESPACE,
+            metadata={"tool_namespace": self.NAMESPACE},
+        )
 
         ts_suffix = _make_timestamp_suffix()
         path_prefix = f"{self.NAMESPACE}/{tenant_id}/{ts_suffix}"
@@ -405,6 +411,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
                 model=None,
                 temperature=temperature,
                 max_tokens=min(max_tokens, 16384),
+                observability_context=llm_observability_context,
             )
         except Exception as exc:
             logger.warning("context_extraction_llm_failed", error=str(exc))
@@ -480,6 +487,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
                 tools=tools or None,
                 default_filename=default_filename,
                 continuation_message=continuation_msg,
+                observability_context=llm_observability_context,
             )
         except Exception as exc:
             logger.warning("file_generation_failed", error=str(exc), skill=output_skill)

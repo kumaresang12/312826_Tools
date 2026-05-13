@@ -16,6 +16,10 @@ from urllib.parse import urlparse
 import structlog
 from dotenv import load_dotenv
 import httpx
+from reinvention_ai_tools.mcp_server.services.llm_usage_events import (
+    LLMUsageEventContext,
+    build_llm_usage_event_context,
+)
 from reinvention_ai_tools.mcp_server.tools_jtbd.llm_http_client import async_chat_completion as acompletion
 
 from reinvention_ai_tools.mcp_server.schemas.schema_loader import load_schemas_from_folder
@@ -737,6 +741,7 @@ async def _summarize_text_to_budget(
     api_base: str,
     api_version: str,
     temperature: float,
+    observability_context: LLMUsageEventContext | None = None,
 ) -> tuple[str, dict[str, Any]]:
     if target_tokens <= 0:
         return "", {"compressed": bool((text or "").strip()), "passes": 0, "reason": "non_positive_target"}
@@ -776,6 +781,11 @@ async def _summarize_text_to_budget(
             completion_kwargs["api_base"] = api_base
         if api_version:
             completion_kwargs["api_version"] = api_version
+        if observability_context:
+            completion_kwargs["observability_context"] = observability_context.with_updates(
+                operation_name="summarize_text_to_budget",
+                metadata={"phase": "chunk", "chunk_index": idx + 1, "chunk_count": len(chunks)},
+            )
         try:
             response = await acompletion(**completion_kwargs)
         except Exception as exc:
@@ -812,6 +822,11 @@ async def _summarize_text_to_budget(
         completion_kwargs["api_base"] = api_base
     if api_version:
         completion_kwargs["api_version"] = api_version
+    if observability_context:
+        completion_kwargs["observability_context"] = observability_context.with_updates(
+            operation_name="summarize_text_to_budget",
+            metadata={"phase": "reduce", "chunk_count": len(chunks)},
+        )
     try:
         response = await acompletion(**completion_kwargs)
     except Exception as exc:
@@ -854,6 +869,7 @@ async def _generate_summary_with_llm(
     documents_text: str,
     formatting_instructions: str,
     truncation_note: str,
+    observability_context: LLMUsageEventContext | None = None,
 ) -> str:
     if not model or not api_key:
         return ""
@@ -898,6 +914,10 @@ async def _generate_summary_with_llm(
         completion_kwargs["api_base"] = api_base
     if api_version:
         completion_kwargs["api_version"] = api_version
+    if observability_context:
+        completion_kwargs["observability_context"] = observability_context.with_updates(
+            operation_name="generate_summary_with_llm",
+        )
     try:
         response = await acompletion(**completion_kwargs)
     except Exception as exc:
@@ -937,6 +957,11 @@ class CumulativeSummaryTool(ToolBase):
 
         ts_suffix = _make_timestamp_suffix()
         tenant_id = ctx.tenant_id
+        llm_observability_context = build_llm_usage_event_context(
+            execution_context=ctx,
+            tool_id=self.NAMESPACE,
+            metadata={"tool_namespace": self.NAMESPACE},
+        )
         filename = _normalize_filename(params.get("filename"), output_format, ts_suffix=ts_suffix)
         artifact_prefix = f"{self.NAMESPACE}/{tenant_id}/{ts_suffix}"
 
@@ -1032,6 +1057,7 @@ class CumulativeSummaryTool(ToolBase):
                 api_base=api_base,
                 api_version=api_version,
                 temperature=temperature,
+                observability_context=llm_observability_context,
             )
             conversation_safe, convo_meta = await _summarize_text_to_budget(
                 text=conversation_safe,
@@ -1041,6 +1067,7 @@ class CumulativeSummaryTool(ToolBase):
                 api_base=api_base,
                 api_version=api_version,
                 temperature=temperature,
+                observability_context=llm_observability_context,
             )
             compression_meta["last_summary"] = summary_meta
             compression_meta["conversation"] = convo_meta
@@ -1054,6 +1081,7 @@ class CumulativeSummaryTool(ToolBase):
             api_base=api_base,
             api_version=api_version,
             temperature=temperature,
+            observability_context=llm_observability_context,
         )
         if documents_compression:
             compression_meta["documents"] = documents_compression
@@ -1074,6 +1102,7 @@ class CumulativeSummaryTool(ToolBase):
                 documents_text=documents_safe,
                 formatting_instructions=formatting_instructions,
                 truncation_note=truncation_note,
+                observability_context=llm_observability_context,
             )
             if summary_text:
                 model_used = summary_model
@@ -1090,6 +1119,7 @@ class CumulativeSummaryTool(ToolBase):
                 documents_text=documents_safe,
                 formatting_instructions=formatting_instructions,
                 truncation_note=truncation_note,
+                observability_context=llm_observability_context,
             )
             if summary_text:
                 model_used = fallback_model

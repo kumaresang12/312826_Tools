@@ -5,11 +5,18 @@ import inspect
 import json
 import os
 import re
+import time
 from typing import Any
 
 import structlog
 from pathlib import Path
 import httpx
+
+from reinvention_ai_tools.mcp_server.services.llm_usage_events import (
+    LLMUsageEventContext,
+    emit_llm_usage_event,
+    extract_foundry_usage_details,
+)
 
 from .prompts import CONTEXT_EXTRACTION_SYSTEM, PPT_SKILLS_SYSTEM
 
@@ -235,6 +242,7 @@ async def extract_context_with_llm(
     model: str | None,
     temperature: float,
     max_tokens: int,
+    observability_context: LLMUsageEventContext | None = None,
 ) -> str:
     """Use the Foundry LLM to extract a concise executive briefing from evidence.
 
@@ -252,6 +260,13 @@ async def extract_context_with_llm(
     )
 
     collected_text: list[str] = []
+    response: Any | None = None
+    started_at = time.monotonic()
+    call_context = (
+        observability_context.with_updates(operation_name="extract_context_with_llm")
+        if observability_context
+        else None
+    )
     try:
         async with client.messages.stream(
             model=resolved_model,
@@ -262,13 +277,43 @@ async def extract_context_with_llm(
         ) as stream:
             async for text in stream.text_stream:
                 collected_text.append(text)
+            response = await stream.get_final_message()
     except Exception as exc:
+        await emit_llm_usage_event(
+            context=call_context,
+            provider="ms_foundry",
+            model_name=resolved_model,
+            request_id=None,
+            status="failure",
+            latency_ms=int((time.monotonic() - started_at) * 1000),
+            input_tokens=None,
+            output_tokens=None,
+            total_tokens=None,
+            cost_usd="NA",
+            cost_status="not_available",
+            error_type=type(exc).__name__,
+        )
         logger.error(
             "context_extraction_llm_stream_error",
             error=str(exc),
             error_type=type(exc).__name__,
         )
         raise
+
+    usage_details = extract_foundry_usage_details(response=response, requested_model=resolved_model)
+    await emit_llm_usage_event(
+        context=call_context,
+        provider="ms_foundry",
+        model_name=usage_details["model_name"],
+        request_id=usage_details["request_id"],
+        status="success",
+        latency_ms=int((time.monotonic() - started_at) * 1000),
+        input_tokens=usage_details["input_tokens"],
+        output_tokens=usage_details["output_tokens"],
+        total_tokens=usage_details["total_tokens"],
+        cost_usd=usage_details["cost_usd"],
+        cost_status=usage_details["cost_status"],
+    )
 
     raw_text = "".join(collected_text)
     logger.info(
@@ -289,6 +334,7 @@ async def generate_file_with_skills(
     tools: list[dict[str, str]] | None = None,
     default_filename: str = "claude_skills_output",
     continuation_message: str = "Please continue and finish generating the output file.",
+    observability_context: LLMUsageEventContext | None = None,
 ) -> tuple[bytes, str]:
     client = await _foundry_client()
     resolved_model = _resolve_foundry_model()
@@ -340,10 +386,60 @@ async def generate_file_with_skills(
         betas=[CODE_EXEC_BETA, SKILLS_BETA, FILES_BETA],
     )
 
+    async def _run_stream_call(*, stream_kwargs: dict[str, Any], phase: str, continuation_index: int | None = None) -> Any:
+        started_at = time.monotonic()
+        call_context = (
+            observability_context.with_updates(
+                operation_name="generate_file_with_skills",
+                metadata={"phase": phase, "continuation_index": continuation_index},
+            )
+            if observability_context
+            else None
+        )
+        try:
+            async with messages_client.stream(**stream_kwargs) as stream:
+                response_local = await stream.get_final_message()
+        except Exception as exc:
+            await emit_llm_usage_event(
+                context=call_context,
+                provider="ms_foundry",
+                model_name=resolved_model,
+                request_id=None,
+                status="failure",
+                latency_ms=int((time.monotonic() - started_at) * 1000),
+                input_tokens=None,
+                output_tokens=None,
+                total_tokens=None,
+                cost_usd="NA",
+                cost_status="not_available",
+                error_type=type(exc).__name__,
+                metadata={"client": client_label},
+            )
+            raise
+
+        usage_details = extract_foundry_usage_details(response=response_local, requested_model=resolved_model)
+        await emit_llm_usage_event(
+            context=call_context,
+            provider="ms_foundry",
+            model_name=usage_details["model_name"],
+            request_id=usage_details["request_id"],
+            status="success",
+            latency_ms=int((time.monotonic() - started_at) * 1000),
+            input_tokens=usage_details["input_tokens"],
+            output_tokens=usage_details["output_tokens"],
+            total_tokens=usage_details["total_tokens"],
+            cost_usd=usage_details["cost_usd"],
+            cost_status=usage_details["cost_status"],
+            metadata={
+                "client": client_label,
+                "stop_reason": getattr(response_local, "stop_reason", None),
+            },
+        )
+        return response_local
+
     # ── Initial call (streaming to avoid 10-min SDK hard limit) ──────
     try:
-        async with messages_client.stream(**call_kwargs) as stream:
-            response = await stream.get_final_message()
+        response = await _run_stream_call(stream_kwargs=call_kwargs, phase="initial")
         logger.info(
             "skills_initial_response",
             stop_reason=getattr(response, "stop_reason", None),
@@ -416,8 +512,11 @@ async def generate_file_with_skills(
         )
 
         try:
-            async with messages_client.stream(**cont_kwargs) as stream:
-                response = await stream.get_final_message()
+            response = await _run_stream_call(
+                stream_kwargs=cont_kwargs,
+                phase="continuation",
+                continuation_index=continuation_count,
+            )
         except Exception as exc:
             logger.error(
                 "skills_continuation_error",
