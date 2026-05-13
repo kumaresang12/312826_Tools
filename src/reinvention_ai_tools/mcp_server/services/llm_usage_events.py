@@ -5,6 +5,7 @@ import json
 import logging
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from types import MappingProxyType
 from typing import Any, Mapping
 
 logger = logging.getLogger(__name__)
@@ -61,14 +62,18 @@ class LLMUsageEventContext:
     source_event_id: str | None = None
     idempotency_key: str | None = None
     user_id: str | None = None
-    metadata: Mapping[str, Any] = field(default_factory=dict)
+    metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.metadata, MappingProxyType):
+            object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
 
     def with_updates(self, **updates: Any) -> "LLMUsageEventContext":
         merged_metadata = dict(self.metadata)
         extra_metadata = updates.pop("metadata", None)
         if extra_metadata:
             merged_metadata.update(dict(extra_metadata))
-        return replace(self, metadata=merged_metadata, **updates)
+        return replace(self, metadata=MappingProxyType(merged_metadata), **updates)
 
 
 def build_llm_usage_event_context(
@@ -92,7 +97,7 @@ def build_llm_usage_event_context(
         source_event_id=source_event_id or _coerce_non_empty_str(getattr(execution_context, "idempotency_key", None)),
         idempotency_key=_coerce_non_empty_str(getattr(execution_context, "idempotency_key", None)),
         user_id=_extract_user_id(auth_claims),
-        metadata=dict(metadata or {}),
+        metadata=MappingProxyType(dict(metadata or {})),
     )
 
 

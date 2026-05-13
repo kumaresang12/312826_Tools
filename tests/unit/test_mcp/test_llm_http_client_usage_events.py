@@ -163,3 +163,49 @@ async def test_async_chat_completion_extracts_cost_from_header():
     payload_sent = mock_send_event.await_args.kwargs["payload"]
     assert payload_sent["cost_usd"] == 0.00042
     assert payload_sent["cost_status"] == "available"
+
+
+@pytest.mark.asyncio
+async def test_async_chat_completion_emits_failure_event_on_json_parse_error():
+    """If response.json() raises, a failure usage event must still be emitted."""
+    context = LLMUsageEventContext(
+        tenant_id="tenant-1",
+        module_name="tools",
+        operation_name="test_json_error",
+        tool_id="tools.test",
+        trace_id="11111111-1111-1111-1111-111111111111",
+        run_id="22222222-2222-2222-2222-222222222222",
+        source_event_id="idem-1",
+        idempotency_key="idem-1",
+    )
+
+    class _BadJsonResponse(_FakeResponse):
+        def json(self):
+            raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    mock_send_event = AsyncMock()
+    fake_event_library = SimpleNamespace(
+        EventContext=lambda **kwargs: SimpleNamespace(**kwargs),
+        send_event=mock_send_event,
+    )
+
+    with patch(
+        "reinvention_ai_tools.mcp_server.tools_jtbd.llm_http_client.httpx.AsyncClient",
+        side_effect=lambda *args, **kwargs: _FakeAsyncClient(
+            response=_BadJsonResponse({}, headers={"x-request-id": "req-456"})
+        ),
+    ), patch.dict(sys.modules, {"event_library": fake_event_library}):
+        with pytest.raises(ValueError, match="Expecting value"):
+            await async_chat_completion(
+                model="azure/gpt-4.1-mini",
+                messages=[{"role": "user", "content": "hi"}],
+                api_base="https://example.test",
+                observability_context=context,
+            )
+
+    mock_send_event.assert_awaited_once()
+    payload_sent = mock_send_event.await_args.kwargs["payload"]
+    assert payload_sent["status"] == "failure"
+    assert payload_sent["error_type"] == "ValueError"
+    assert payload_sent["request_id"] == "req-456"
+    assert payload_sent["model_name"] == "gpt-4.1-mini"

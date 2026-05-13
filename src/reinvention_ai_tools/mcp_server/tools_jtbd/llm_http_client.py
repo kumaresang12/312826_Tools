@@ -22,6 +22,7 @@ import httpx
 
 from reinvention_ai_tools.mcp_server.services.llm_usage_events import (
     LLMUsageEventContext,
+    _request_id_from_headers,
     emit_llm_usage_event,
     extract_litellm_usage_details,
 )
@@ -186,12 +187,30 @@ async def async_chat_completion(
             )
             raise
 
-        response_data = response.json()
-        usage_details = extract_litellm_usage_details(
-            response_data=response_data,
-            response_headers=response.headers,
-            requested_model=actual_model,
-        )
+        try:
+            response_data = response.json()
+            usage_details = extract_litellm_usage_details(
+                response_data=response_data,
+                response_headers=response.headers,
+                requested_model=actual_model,
+            )
+        except Exception as exc:
+            await emit_llm_usage_event(
+                context=observability_context,
+                provider="litellm",
+                model_name=actual_model,
+                request_id=_request_id_from_headers(response.headers),
+                status="failure",
+                latency_ms=int((time.monotonic() - started_at) * 1000),
+                input_tokens=None,
+                output_tokens=None,
+                total_tokens=None,
+                cost_usd="NA",
+                cost_status="not_available",
+                error_type=type(exc).__name__,
+            )
+            raise
+
         await emit_llm_usage_event(
             context=observability_context,
             provider="litellm",
