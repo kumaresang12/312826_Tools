@@ -30,7 +30,7 @@ import structlog
 __version__ = "0.1.0"
 
 # Module-level logger — used by both _register_registry_tools and register_standard_tool
-_logger = logging.getLogger(__name__)
+_logger = structlog.get_logger(__name__)
 
 # Logger used by MCP SDK streamable HTTP; we filter noisy ClosedResourceError after client disconnect
 _MCP_STREAMABLE_HTTP_LOGGER = "mcp.server.streamable_http"
