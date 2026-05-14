@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from reinvention_ai_tools.backend.api_endpoints import artifacts, lineage, admin, events
+from reinvention_ai_tools.backend.middleware import EventLoggingMiddleware
 from reinvention_ai_tools.backend.services.keycloak_auth import (
     AuthenticationError,
     decode_token,
@@ -186,6 +187,10 @@ app.add_middleware(JWTAuthMiddleware)
 
 # Request/response logging middleware
 app.add_middleware(RequestLoggingMiddleware)
+
+# Event logging middleware — innermost; fires Kafka events per request
+# Placed after JWTAuthMiddleware so request.state.user is already available
+app.add_middleware(EventLoggingMiddleware)
 
 
 # Include routers
