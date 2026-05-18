@@ -238,7 +238,9 @@ class KafkaEventService:
         event_cat = parts[0] if parts else event_type
         sub_topic = parts[1] if len(parts) == 2 else ""
         return {
-            "traceparent":    f"00-{trace_hex}-{span_hex}-01",
+            # PoC RIAI-4579: disabled so opentelemetry-instrumentation-kafka-python
+            # can inject the live OTel traceparent into the Kafka producer headers.
+            # "traceparent":    f"00-{trace_hex}-{span_hex}-01",
             "event_id":       event_id,
             "event_type":     event_type,
             "sub_topic":      sub_topic,
