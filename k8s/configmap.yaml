@@ -96,10 +96,14 @@ data:
   KAFKA_TOPIC_PREFIX: 'tools'
 
   PPT_SHOW_INFERRED_IN_SLIDE_DECK: 'true'
-  ANTHROPIC_FOUNDRY_RESOURCE: ""
-  ANTHROPIC_FOUNDRY_BASE_URL: '${ANTHROPIC_ENDPOINT_URL}'
-  ANTHROPIC_FOUNDRY_API_KEY: '${ANTHROPIC_API_KEY}'
-  ANTHROPIC_FOUNDRY_MODEL: 'claude-opus-4-6-sbx'
-  ANTHROPIC_FOUNDRY_API_KEY_SECRET_NAME: "llm/riai-ctr-sbx-azure-claudeopus46-v1"
+
+  # ==========================================================================
+  # Claude Skills (LiteLLM passthrough for PPTX/DOCX generation)
+  # CLAUDE_SKILLS_LLM: model name for passthrough skills endpoint
+  # CLAUDE_LITELLM_MODEL: listed model name for standard LiteLLM API calls
+  # ==========================================================================
+  CLAUDE_SKILLS_LLM: '${CLAUDE_SKILLS_LLM}'
+  CLAUDE_LITELLM_MODEL: '${CLAUDE_LITELLM_MODEL}'
 
   NOTIFICATION_SERVICE_URL: '${ENVIRONMENT_URL}/riai/notification-service'
+  NOTIFICATION_TOOL_NAMESPACES: 'tools.rfp.generatePresentationClaudeSkills,tools.rfp.generateSummary'
