@@ -102,8 +102,8 @@ data:
   # CLAUDE_SKILLS_LLM: model name for passthrough skills endpoint
   # CLAUDE_LITELLM_MODEL: listed model name for standard LiteLLM API calls
   # ==========================================================================
-  CLAUDE_SKILLS_LLM: '${CLAUDE_SKILLS_LLM}'
-  CLAUDE_LITELLM_MODEL: '${CLAUDE_LITELLM_MODEL}'
+  CLAUDE_SKILLS_LLM: 'claude-sonnet-4-6'
+  CLAUDE_LITELLM_MODEL: 'azure-claude-sonnet-4-6'
 
   NOTIFICATION_SERVICE_URL: '${ENVIRONMENT_URL}/riai/notification-service'
   NOTIFICATION_TOOL_NAMESPACES: 'tools.rfp.generatePresentationClaudeSkills,tools.rfp.generateSummary'
