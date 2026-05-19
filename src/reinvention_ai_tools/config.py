@@ -83,6 +83,8 @@ class Settings(BaseSettings):
 
     # Lineage
     LINEAGE_INTEGRITY_CHECK_INTERVAL_HOURS: int = 24
+    LINEAGE_HMAC_SECRET: str = ""
+    LINEAGE_CACHE_TTL: int = 300  # 5 minutes
 
     # MinIO (S3-compatible)
     MINIO_ENDPOINT: str =  "127.0.0.1:9000"

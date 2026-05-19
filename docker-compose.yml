@@ -115,8 +115,11 @@ services:
       - LLM_API_KEY=${LLM_API_KEY}
       - LLM_MODEL=${LLM_MODEL}
       - LLM_TEMPERATURE=1
+      - CLAUDE_SKILLS_LLM=${CLAUDE_SKILLS_LLM:-claude-sonnet-4-6}
+      - CLAUDE_LITELLM_MODEL=${CLAUDE_LITELLM_MODEL:-azure-claude-sonnet-4-6}
       - KAFKA_BOOTSTRAP_SERVERS=control-tower-kafka:9092
-      - KAFKA_TOPIC_PREFIX=tools      
+      - KAFKA_TOPIC_PREFIX=tools
+      - NOTIFICATION_SERVICE_URL=${NOTIFICATION_SERVICE_URL:-}
 
       # ── Keycloak Auth ──
       - KEYCLOAK_URL=https://reinventionai-sandbox.accenture.com/keycloak

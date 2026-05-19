@@ -288,7 +288,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
         if not filename.lower().endswith(f".{file_ext}"):
             filename = f"{filename}.{file_ext}"
 
-        model_env = os.getenv("ANTHROPIC_FOUNDRY_MODEL") or os.getenv("CLAUDE_FOUNDRY_MODEL") or ""
+        model_env = os.getenv("CLAUDE_SKILLS_LLM") or ""
         temperature = float(params.get("temperature", 0.4))
         max_tokens = int(params.get("max_tokens", 16384))
         llm_observability_context = build_llm_usage_event_context(
@@ -408,7 +408,6 @@ class ClaudeSkillsPresentationTool(ToolBase):
         try:
             extracted_context = await extract_context_with_llm(
                 prompt_text=evidence_prompt,
-                model=None,
                 temperature=temperature,
                 max_tokens=min(max_tokens, 16384),
                 observability_context=llm_observability_context,
