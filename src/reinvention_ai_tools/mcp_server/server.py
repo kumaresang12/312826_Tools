@@ -246,6 +246,24 @@ def _register_registry_tools() -> None:
                     401, "unauthorized", "Missing or invalid Authorization header"
                 )
 
+            # Extract ExecutionContext fields
+            _ctx = kwargs.get("ctx") or (args[0] if args else None)
+            _region = getattr(_ctx, "region", None)
+            _trace_id = getattr(_ctx, "trace_id", None)
+            _run_id = getattr(_ctx, "hub_run_id", None)
+            _auth = getattr(_ctx, "auth_claims", None) or {}
+            _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
+            _tenant_id = resolve_tenant_id(auth_user, getattr(_ctx, "tenant_id", None))
+
+            # Propagate resolved tenant_id back into ctx so downstream
+            # consumers (e.g. build_llm_usage_event_context) use the JWT value
+            # and so the idempotency key is scoped to the correct tenant.
+            if _ctx is not None and _tenant_id:
+                if hasattr(_ctx, "tenant_id"):
+                    _ctx.tenant_id = _tenant_id
+                elif isinstance(_ctx, dict):
+                    _ctx["tenant_id"] = _tenant_id
+
             arguments = dict(kwargs)
             if args:
                 arguments["__positional_args__"] = args
@@ -259,20 +277,6 @@ def _register_registry_tools() -> None:
                 )
                 structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 return cached.get("result")
-
-            # Extract ExecutionContext fields
-            _ctx = kwargs.get("ctx") or (args[0] if args else None)
-            _region = getattr(_ctx, "region", None)
-            _trace_id = getattr(_ctx, "trace_id", None)
-            _run_id = getattr(_ctx, "hub_run_id", None)
-            _auth = getattr(_ctx, "auth_claims", None) or {}
-            _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
-            _tenant_id = resolve_tenant_id(auth_user, getattr(_ctx, "tenant_id", None))
-
-            # Propagate resolved tenant_id back into ctx so downstream
-            # consumers (e.g. build_llm_usage_event_context) use the JWT value.
-            if _ctx is not None and _tenant_id and hasattr(_ctx, "tenant_id"):
-                _ctx.tenant_id = _tenant_id
 
             _start = time.monotonic()
             await emit_tool_invoked(
@@ -398,6 +402,16 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
                 401, "unauthorized", "Missing or invalid Authorization header"
             )
 
+        _auth = ctx.auth_claims or {}
+        _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
+        _tenant_id = resolve_tenant_id(auth_user, ctx.tenant_id)
+
+        # Propagate resolved tenant_id back into ctx so downstream
+        # consumers (e.g. build_llm_usage_event_context) use the JWT value
+        # and so the idempotency key is scoped to the correct tenant.
+        if _tenant_id:
+            ctx.tenant_id = _tenant_id
+
         arguments = {}
         if hasattr(ctx, "model_dump"):
             arguments = ctx.model_dump()
@@ -420,14 +434,6 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
             return cached_result
 
         _start = time.monotonic()
-        _auth = ctx.auth_claims or {}
-        _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
-        _tenant_id = resolve_tenant_id(auth_user, ctx.tenant_id)
-
-        # Propagate resolved tenant_id back into ctx so downstream
-        # consumers (e.g. build_llm_usage_event_context) use the JWT value.
-        if _tenant_id:
-            ctx.tenant_id = _tenant_id
 
         await emit_tool_invoked(
             tool_name=tool_name, tenant_id=_tenant_id, region=ctx.region,
