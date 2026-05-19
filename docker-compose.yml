@@ -120,7 +120,6 @@ services:
       - KAFKA_BOOTSTRAP_SERVERS=control-tower-kafka:9092
       - KAFKA_TOPIC_PREFIX=tools
       - NOTIFICATION_SERVICE_URL=${NOTIFICATION_SERVICE_URL:-}
-      - NOTIFICATION_TOOL_NAMESPACES=${NOTIFICATION_TOOL_NAMESPACES:-tools.rfp.generatePresentationClaudeSkills,tools.rfp.generateSummary}
 
       # ── Keycloak Auth ──
       - KEYCLOAK_URL=https://reinventionai-sandbox.accenture.com/keycloak

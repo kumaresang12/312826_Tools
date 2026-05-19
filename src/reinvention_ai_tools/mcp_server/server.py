@@ -201,7 +201,6 @@ def _build_tool_meta(tool: Tool) -> dict[str, Any]:
 
 def _register_registry_tools() -> None:
     """Register tools from the registry with FastMCP, with auth + idempotency wrapper."""
-    import asyncio
     import functools
     import logging
 
@@ -212,7 +211,6 @@ def _register_registry_tools() -> None:
         resolve_tenant_id,
         schedule_notification,
     )
-    from .services.auth import get_auth_token
     
     _logger = logging.getLogger(__name__)
     

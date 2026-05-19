@@ -408,7 +408,6 @@ class ClaudeSkillsPresentationTool(ToolBase):
         try:
             extracted_context = await extract_context_with_llm(
                 prompt_text=evidence_prompt,
-                model=None,
                 temperature=temperature,
                 max_tokens=min(max_tokens, 16384),
                 observability_context=llm_observability_context,

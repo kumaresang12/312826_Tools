@@ -7,10 +7,8 @@ and transport concerns.
 from __future__ import annotations
 
 import asyncio
-import time
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, Optional
 
-import structlog
 from event_library import EventContext, send_event
 
 from .notification_publisher import (
@@ -18,9 +16,7 @@ from .notification_publisher import (
     _extract_org_from_issuer,
     publish_tool_completion_notification,
 )
-from .auth import get_auth_token, get_auth_user
-
-logger = structlog.get_logger(__name__)
+from .auth import get_auth_token
 
 
 def resolve_tenant_id(

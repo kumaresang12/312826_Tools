@@ -13,7 +13,6 @@ from reinvention_ai_tools.mcp_server.services.llm_usage_events import (
     LLMUsageEventContext,
     emit_llm_usage_event,
     extract_foundry_usage_details,
-    extract_litellm_usage_details,
 )
 
 from .prompts import CONTEXT_EXTRACTION_SYSTEM, PPT_SKILLS_SYSTEM
@@ -225,7 +224,6 @@ async def _download_file_via_litellm(file_id: str, *, timeout_seconds: float = 6
 async def extract_context_with_llm(
     *,
     prompt_text: str,
-    model: str | None,
     temperature: float,
     max_tokens: int,
     observability_context: LLMUsageEventContext | None = None,
@@ -254,6 +252,7 @@ async def extract_context_with_llm(
     )
 
     collected_text: list[str] = []
+    usage_data: dict[str, Any] = {}
     started_at = time.monotonic()
     call_context = (
         observability_context.with_updates(operation_name="extract_context_with_llm")
@@ -270,8 +269,18 @@ async def extract_context_with_llm(
                 {"role": "user", "content": prompt_text},
             ],
             stream=True,
+            stream_options={"include_usage": True},
         )
         async for chunk in stream:
+            # The final chunk carries usage when stream_options.include_usage=True
+            if chunk.usage:
+                usage_data = {
+                    "input_tokens": getattr(chunk.usage, "prompt_tokens", None),
+                    "output_tokens": getattr(chunk.usage, "completion_tokens", None),
+                    "total_tokens": getattr(chunk.usage, "total_tokens", None),
+                }
+            if chunk.id:
+                usage_data.setdefault("request_id", chunk.id)
             delta = chunk.choices[0].delta if chunk.choices else None
             if delta and delta.content:
                 collected_text.append(delta.content)
@@ -297,8 +306,7 @@ async def extract_context_with_llm(
         )
         raise
 
-    # Get usage from a non-streaming call is not available in stream mode,
-    # so we estimate and log what we can.
+    # Extract usage from the final stream chunk (when available via stream_options).
     raw_text = "".join(collected_text)
     latency_ms = int((time.monotonic() - started_at) * 1000)
 
@@ -306,12 +314,12 @@ async def extract_context_with_llm(
         context=call_context,
         provider="litellm",
         model_name=resolved_model,
-        request_id=None,
+        request_id=usage_data.get("request_id"),
         status="success",
         latency_ms=latency_ms,
-        input_tokens=None,
-        output_tokens=None,
-        total_tokens=None,
+        input_tokens=usage_data.get("input_tokens"),
+        output_tokens=usage_data.get("output_tokens"),
+        total_tokens=usage_data.get("total_tokens"),
         cost_usd="NA",
         cost_status="not_available",
     )

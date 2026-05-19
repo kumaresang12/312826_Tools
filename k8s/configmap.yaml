@@ -106,4 +106,3 @@ data:
   CLAUDE_LITELLM_MODEL: 'azure-claude-sonnet-4-6'
 
   NOTIFICATION_SERVICE_URL: '${ENVIRONMENT_URL}/riai/notification-service'
-  NOTIFICATION_TOOL_NAMESPACES: 'tools.rfp.generatePresentationClaudeSkills,tools.rfp.generateSummary'
