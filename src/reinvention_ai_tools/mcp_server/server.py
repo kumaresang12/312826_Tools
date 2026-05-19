@@ -269,6 +269,11 @@ def _register_registry_tools() -> None:
             _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
             _tenant_id = resolve_tenant_id(auth_user, getattr(_ctx, "tenant_id", None))
 
+            # Propagate resolved tenant_id back into ctx so downstream
+            # consumers (e.g. build_llm_usage_event_context) use the JWT value.
+            if _ctx is not None and _tenant_id and hasattr(_ctx, "tenant_id"):
+                _ctx.tenant_id = _tenant_id
+
             _start = time.monotonic()
             await emit_tool_invoked(
                 tool_name=_tool_name, tenant_id=_tenant_id, region=_region,
@@ -418,6 +423,11 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
         _auth = ctx.auth_claims or {}
         _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
         _tenant_id = resolve_tenant_id(auth_user, ctx.tenant_id)
+
+        # Propagate resolved tenant_id back into ctx so downstream
+        # consumers (e.g. build_llm_usage_event_context) use the JWT value.
+        if _tenant_id:
+            ctx.tenant_id = _tenant_id
 
         await emit_tool_invoked(
             tool_name=tool_name, tenant_id=_tenant_id, region=ctx.region,
