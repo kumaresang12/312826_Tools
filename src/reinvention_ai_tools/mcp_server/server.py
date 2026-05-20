@@ -7,8 +7,6 @@ import logging
 import time
 from typing import Any
 
-from event_library import send_event, EventContext
-
 from fastmcp import FastMCP
 from starlette.middleware import Middleware
 from starlette.responses import Response
@@ -322,11 +320,17 @@ def _build_tool_meta(tool: Tool) -> dict[str, Any]:
 
 def _register_registry_tools() -> None:
     """Register tools from the registry with FastMCP, with auth + idempotency wrapper."""
-    import asyncio
     import functools
 
-    from .services.notification_publisher import publish_tool_completion_notification, _background_tasks
-    from .services.auth import get_auth_token
+    from .services.tool_lifecycle import (
+        emit_tool_completed,
+        emit_tool_failed,
+        emit_tool_invoked,
+        resolve_tenant_id,
+        schedule_notification,
+    )
+    
+    _logger = logging.getLogger(__name__)
     
     for tool in registry.list():
         original_fn = tool.function
@@ -374,82 +378,47 @@ def _register_registry_tools() -> None:
                 structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 return cached.get("result")
 
-
-            # Extract ExecutionContext fields if the tool receives a ctx argument
+            # Extract ExecutionContext fields
             _ctx = kwargs.get("ctx") or (args[0] if args else None)
-            _tenant_id = getattr(_ctx, "tenant_id", None)
             _region = getattr(_ctx, "region", None)
             _trace_id = getattr(_ctx, "trace_id", None)
             _run_id = getattr(_ctx, "hub_run_id", None)
-            # If a JWT is present in auth_claims, pass it so kafka_event_service can
-            # decode and enrich any missing fields (e.g. user_id from sub claim).
             _auth = getattr(_ctx, "auth_claims", None) or {}
             _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
+            _tenant_id = resolve_tenant_id(auth_user, getattr(_ctx, "tenant_id", None))
 
             _start = time.monotonic()
-            try:
-                await send_event(
-                    event_type="tools.tool.invoked",
-                    context=EventContext(
-                        tool_id=_tool_name,
-                        tenant_id=_tenant_id,
-                        region=_region,
-                        trace_id=_trace_id,
-                        run_id=_run_id,
-                        actor_type="system",
-                        jwt_token=_jwt,
-                    ),
-                    payload={"tool_id": _tool_name},
-                )
-            except Exception:
-                pass
+            await emit_tool_invoked(
+                tool_name=_tool_name, tenant_id=_tenant_id, region=_region,
+                trace_id=_trace_id, run_id=_run_id, jwt_token=_jwt,
+            )
 
             try:
                 result = await _original_fn(*args, **kwargs)
             except Exception as _exc:
-                try:
-                    await send_event(
-                        event_type="tools.tool.failed",
-                        context=EventContext(
-                            tool_id=_tool_name,
-                            tenant_id=_tenant_id,
-                            region=_region,
-                            trace_id=_trace_id,
-                            run_id=_run_id,
-                            status="failure",
-                            latency_ms=int((time.monotonic() - _start) * 1000),
-                            actor_type="system",
-                            jwt_token=_jwt,
-                        ),
-                        payload={"tool_id": _tool_name, "error_message": str(_exc)},
-                        error_code=type(_exc).__name__,
+                _latency = int((time.monotonic() - _start) * 1000)
+                await emit_tool_failed(
+                    tool_name=_tool_name, tenant_id=_tenant_id, region=_region,
+                    trace_id=_trace_id, run_id=_run_id, jwt_token=_jwt,
+                    latency_ms=_latency, error_message=str(_exc),
+                    error_type=type(_exc).__name__,
+                )
+                if _notify and auth_user:
+                    schedule_notification(
+                        tool_name=_tool_name,
+                        elapsed_seconds=(time.monotonic() - _start),
+                        auth_claims=auth_user,
+                        success=False,
+                        error_message=str(_exc)[:500],
                     )
-                except Exception:
-                    pass
                 raise
 
-            try:
-                await send_event(
-                    event_type="tools.tool.completed",
-                    context=EventContext(
-                        tool_id=_tool_name,
-                        tenant_id=_tenant_id,
-                        region=_region,
-                        trace_id=_trace_id,
-                        run_id=_run_id,
-                        status="success",
-                        latency_ms=int((time.monotonic() - _start) * 1000),
-                        actor_type="system",
-                        jwt_token=_jwt,
-                    ),
-                    payload={
-                        "tool_id": _tool_name,
-                        "latency_ms": int((time.monotonic() - _start) * 1000),
-                    },
-                )
-            except Exception:
-                pass
-
+            _latency = int((time.monotonic() - _start) * 1000)
+            await emit_tool_completed(
+                tool_name=_tool_name, tenant_id=_tenant_id, region=_region,
+                trace_id=_trace_id, run_id=_run_id, jwt_token=_jwt,
+                latency_ms=_latency,
+            )
 
             result_to_cache = result
             if hasattr(result, "model_dump"):
@@ -461,30 +430,22 @@ def _register_registry_tools() -> None:
 
             # ── Fire-and-forget success notification ──────────────
             if _notify and auth_user:
-                raw_token = get_auth_token() or ""
-                if raw_token:
-                    _bucket = None
-                    _key = None
-                    if isinstance(result_to_cache, dict):
-                        _bucket = result_to_cache.get("bucket")
-                        _key = result_to_cache.get("key")
-                    elif hasattr(result, "bucket"):
-                        _bucket = getattr(result, "bucket", None)
-                        _key = getattr(result, "key", None)
-                    elapsed = time.monotonic() - _start
-                    task = asyncio.create_task(
-                        publish_tool_completion_notification(
-                            tool_name=_tool_name,
-                            elapsed_seconds=elapsed,
-                            auth_claims=auth_user,
-                            raw_token=raw_token,
-                            bucket=_bucket,
-                            key=_key,
-                            success=True,
-                        )
-                    )
-                    _background_tasks.add(task)
-                    task.add_done_callback(_background_tasks.discard)
+                _bucket = None
+                _key = None
+                if isinstance(result_to_cache, dict):
+                    _bucket = result_to_cache.get("bucket")
+                    _key = result_to_cache.get("key")
+                elif hasattr(result, "bucket"):
+                    _bucket = getattr(result, "bucket", None)
+                    _key = getattr(result, "key", None)
+                schedule_notification(
+                    tool_name=_tool_name,
+                    elapsed_seconds=(time.monotonic() - _start),
+                    auth_claims=auth_user,
+                    success=True,
+                    bucket=_bucket,
+                    key=_key,
+                )
 
             return result
         
@@ -513,6 +474,16 @@ def _ensure_tools_registered_and_bound() -> None:
 
 def register_standard_tool(tool_instance: ToolBase) -> None:
     """Register a ToolBase implementation using the standard context schema, with idempotency."""
+    import logging
+
+    from .services.tool_lifecycle import (
+        emit_tool_completed,
+        emit_tool_failed,
+        emit_tool_invoked,
+        resolve_tenant_id,
+    )
+    
+    _logger = logging.getLogger(__name__)
     validate_tool_id(tool_instance.NAMESPACE)
     if getattr(tool_instance, "artifact_persister", None) is None:
         try:
@@ -562,77 +533,32 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
             return cached_result
 
         _start = time.monotonic()
-        # If a JWT is present in auth_claims, pass it so kafka_event_service can
-        # decode and enrich any missing fields (e.g. user_id from sub claim).
         _auth = ctx.auth_claims or {}
-        _jwt  = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
+        _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
+        _tenant_id = resolve_tenant_id(auth_user, ctx.tenant_id)
 
-        try:
-            await send_event(
-                event_type="tools.tool.invoked",
-                context=EventContext(
-                    tenant_id=ctx.tenant_id,
-                    region=ctx.region,
-                    trace_id=ctx.trace_id,
-                    run_id=ctx.hub_run_id,
-                    tool_id=tool_name,
-                    actor_type="system",
-                    jwt_token=_jwt,
-                ),
-                payload={"tool_id": tool_name},
-
-            )
-        except Exception:
-            pass
+        await emit_tool_invoked(
+            tool_name=tool_name, tenant_id=_tenant_id, region=ctx.region,
+            trace_id=ctx.trace_id, run_id=ctx.hub_run_id, jwt_token=_jwt,
+        )
 
         try:
             result = await tool_instance.execute(ctx)
         except Exception as _exc:
-            try:
-                await send_event(
-                    event_type="tools.tool.failed",
-                    context=EventContext(
-                        tenant_id=ctx.tenant_id,
-                        region=ctx.region,
-                        trace_id=ctx.trace_id,
-                        run_id=ctx.hub_run_id,
-                        tool_id=tool_name,
-                        status="failure",
-                        latency_ms=int((time.monotonic() - _start) * 1000),
-                        actor_type="system",
-                        jwt_token=_jwt,
-                    ),
-                    payload={"tool_id": tool_name, "error_message": str(_exc)},
-                    error_code=type(_exc).__name__,
-                )
-            except Exception:
-                pass
+            await emit_tool_failed(
+                tool_name=tool_name, tenant_id=_tenant_id, region=ctx.region,
+                trace_id=ctx.trace_id, run_id=ctx.hub_run_id, jwt_token=_jwt,
+                latency_ms=int((time.monotonic() - _start) * 1000),
+                error_message=str(_exc), error_type=type(_exc).__name__,
+            )
             raise
 
-
         _latency_ms = int((time.monotonic() - _start) * 1000)
-        try:
-            await send_event(
-                event_type="tools.tool.completed",
-                context=EventContext(
-                    tenant_id=ctx.tenant_id,
-                    region=ctx.region,
-                    trace_id=ctx.trace_id,
-                    run_id=ctx.hub_run_id,
-                    tool_id=tool_name,
-                    status="success",
-                    latency_ms=_latency_ms,
-                    actor_type="system",
-                    jwt_token=_jwt,
-                ),
-                payload={
-                    "tool_id": tool_name,
-                    "latency_ms": _latency_ms,
-                },
-            )
-        except Exception:
-            pass
-
+        await emit_tool_completed(
+            tool_name=tool_name, tenant_id=_tenant_id, region=ctx.region,
+            trace_id=ctx.trace_id, run_id=ctx.hub_run_id, jwt_token=_jwt,
+            latency_ms=_latency_ms,
+        )
 
         result_to_cache = result
         if hasattr(result, "model_dump"):

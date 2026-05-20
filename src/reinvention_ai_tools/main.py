@@ -28,7 +28,11 @@ from reinvention_ai_tools.backend.services.keycloak_auth import (
 from reinvention_ai_tools.config import settings
 from reinvention_ai_tools.backend.db_operations.database import engine, Base
 from reinvention_ai_tools.backend.data_models.artifact import Artifact, ArtifactVersion
-from reinvention_ai_tools.backend.data_models.lineage import LineageRecord
+from reinvention_ai_tools.backend.data_models.lineage import (
+    LineageRecord,
+    LineageGraphEdge,
+    LineageIntegrityCheck,
+)
 from reinvention_ai_tools.backend.data_models.tenant import TenantSettings
 from reinvention_ai_tools.backend.data_models.admin import ToolsRegistry
 
@@ -195,7 +199,7 @@ app.add_middleware(EventLoggingMiddleware)
 
 # Include routers
 app.include_router(artifacts.router, prefix="/v1/artifacts", tags=["Artifacts"])
-# app.include_router(lineage.router, prefix="/v1/lineage", tags=["Lineage"])
+app.include_router(lineage.router, prefix="/v1/lineage", tags=["Lineage"])
 app.include_router(admin.router, prefix="/v1/admin", tags=["Admin"])
 # app.include_router(mcp.router, prefix="/v1/mcp", tags=["MCP"])
 # app.include_router(events.router, prefix="/v1/events", tags=["Events"])

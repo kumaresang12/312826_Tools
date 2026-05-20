@@ -4,10 +4,10 @@ Lineage API endpoints
 
 import logging
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from fastapi.security import HTTPBearer
 
-from reinvention_ai_tools.backend.data_models.lineage import (
+from reinvention_ai_tools.backend.schemas.lineage_schemas import (
     LineageCreateRequest,
     LineageResponse,
     LineageAncestryResponse,
