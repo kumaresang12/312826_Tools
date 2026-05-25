@@ -276,7 +276,12 @@ class KafkaEventService:
             _current_otel_trace_id_hex(),
             context.trace_id or "<none>",
         )
-        safe_ctx  = _sanitise_context(_enrich_from_jwt(context))
+        _enriched = _enrich_from_jwt(context)
+        if not _enriched.trace_id:
+            _otel_hex = _current_otel_trace_id_hex()
+            if len(_otel_hex) == 32:  # no caller trace_id → fall back to active OTel span
+                _enriched = _enriched.model_copy(update={"trace_id": str(uuid.UUID(_otel_hex))})
+        safe_ctx  = _sanitise_context(_enriched)
         parts     = event_type.split(".", 1)
         event_cat = parts[0]
         sub_topic = parts[1] if len(parts) == 2 else ""
