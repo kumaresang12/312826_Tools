@@ -248,15 +248,23 @@ def _register_registry_tools() -> None:
 
             # Extract ExecutionContext fields
             _ctx = kwargs.get("ctx") or (args[0] if args else None)
-            _region = getattr(_ctx, "region", None)
-            _trace_id = getattr(_ctx, "trace_id", None)
-            _run_id = getattr(_ctx, "hub_run_id", None)
-            _auth = getattr(_ctx, "auth_claims", None) or {}
+            if isinstance(_ctx, dict):
+                _region = _ctx.get("region")
+                _trace_id = _ctx.get("trace_id")
+                _run_id = _ctx.get("hub_run_id")
+                _auth = _ctx.get("auth_claims") or {}
+                _tenant_id = resolve_tenant_id(auth_user, _ctx.get("tenant_id"))
+            else:
+                _region = getattr(_ctx, "region", None)
+                _trace_id = getattr(_ctx, "trace_id", None)
+                _run_id = getattr(_ctx, "hub_run_id", None)
+                _auth = getattr(_ctx, "auth_claims", None) or {}
+                _tenant_id = resolve_tenant_id(auth_user, getattr(_ctx, "tenant_id", None))
             _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
-            _tenant_id = resolve_tenant_id(auth_user, getattr(_ctx, "tenant_id", None))
 
             # Propagate resolved tenant_id back into ctx so downstream
-            # consumers (e.g. build_llm_usage_event_context) use the JWT value
+            # consumers (e.g. build_llm_usage_event_context) have the
+            # authoritative tenant_id (resolved from JWT claims / auth context),
             # and so the idempotency key is scoped to the correct tenant.
             if _ctx is not None and _tenant_id:
                 if hasattr(_ctx, "tenant_id"):
@@ -407,7 +415,8 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
         _tenant_id = resolve_tenant_id(auth_user, ctx.tenant_id)
 
         # Propagate resolved tenant_id back into ctx so downstream
-        # consumers (e.g. build_llm_usage_event_context) use the JWT value
+        # consumers (e.g. build_llm_usage_event_context) have the
+        # authoritative tenant_id (resolved from JWT claims / auth context),
         # and so the idempotency key is scoped to the correct tenant.
         if _tenant_id:
             ctx.tenant_id = _tenant_id
