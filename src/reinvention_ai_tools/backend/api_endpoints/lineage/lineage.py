@@ -71,7 +71,7 @@ async def get_lineage_record(
         )
 
 
-@router.get("/ancestry/{artifact_id}", response_model=LineageAncestryResponse)
+@router.get("/ancestry/{artifact_id:path}", response_model=LineageAncestryResponse)
 async def get_ancestry(
     artifact_id: str,
     depth: Optional[int] = Query(None, description="Maximum depth to traverse"),
@@ -93,7 +93,7 @@ async def get_ancestry(
         )
 
 
-@router.get("/derivations/{artifact_id}", response_model=LineageDerivationsResponse)
+@router.get("/derivations/{artifact_id:path}", response_model=LineageDerivationsResponse)
 async def get_derivations(
     artifact_id: str,
     depth: Optional[int] = Query(None, description="Maximum depth to traverse"),
@@ -115,7 +115,7 @@ async def get_derivations(
         )
 
 
-@router.get("/impact/{artifact_id}", response_model=LineageImpactResponse)
+@router.get("/impact/{artifact_id:path}", response_model=LineageImpactResponse)
 async def get_impact_analysis(
     artifact_id: str,
     tenant_id: str = Depends(get_current_tenant),
