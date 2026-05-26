@@ -75,6 +75,67 @@ _CORS_RESPONSE_HEADERS = [
     (b"access-control-allow-headers", b"Content-Type, Accept, Authorization, mcp-session-id, mcp-protocol-version"),
 ]
 
+class _TraceDiagnosticMiddleware:
+    """Diagnostic ASGI middleware — logs raw W3C trace headers as received on the wire.
+
+    Purpose: confirm whether `traceparent` / `tracestate` reach the Tools pod from Canvas.
+    Runs OUTERMOST so it sees headers before any other middleware can mutate them.
+    Compares the raw header to what the OTel propagator can extract, so we can tell
+    apart "header missing" vs "header present but propagator misconfigured".
+
+    Read the log line `INCOMING-TRACE` after a Canvas->Tools call:
+      - traceparent=<32hex>...  propagated_trace_id=<same 32hex>  -> header arrives, OTel joins trace
+      - traceparent=None                                          -> header stripped in network path (ingress/ALB/OneAgent)
+      - traceparent=<value>     propagated_trace_id=None          -> header arrives but propagator misconfigured (check OTEL_PROPAGATORS)
+      - traceparent=None        x-amzn-trace-id=Root=...          -> AWS ALB is the culprit
+    """
+
+    def __init__(self, app: Any, mcp_path: str = "/mcp", **kwargs: Any) -> None:
+        self.app = app
+        self._mcp_path = mcp_path
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+
+        # Skip CORS preflight — no trace headers expected there
+        if method == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+
+        raw_headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+        tp = raw_headers.get("traceparent")
+        ts = raw_headers.get("tracestate")
+        amzn = raw_headers.get("x-amzn-trace-id")
+
+        propagated_trace_id: str | None = None
+        try:
+            from opentelemetry import propagate, trace as _otel_trace
+            extracted_ctx = propagate.extract(raw_headers)
+            sc = _otel_trace.get_current_span(extracted_ctx).get_span_context()
+            if sc.is_valid:
+                propagated_trace_id = format(sc.trace_id, "032x")
+        except Exception as exc:
+            _logger.warning("INCOMING-TRACE propagator-extract-failed", error=str(exc))
+
+        _logger.warning(
+            "INCOMING-TRACE",
+            path=path,
+            method=method,
+            traceparent=tp,
+            tracestate=ts,
+            x_amzn_trace_id=amzn,
+            propagated_trace_id=propagated_trace_id,
+            all_headers=raw_headers,
+        )
+
+        await self.app(scope, receive, send)
+
+
 class _EventLoggingMiddleware:
     """ASGI middleware that logs a structured event record for every MCP endpoint request.
 
@@ -617,6 +678,7 @@ def run_server(
             #"json_response": True, # converting the mcp to SSE transport from streamable-http, we need to disable the json_response to allow streaming responses. The mcp protocol messages are still JSON objects, but they are sent as text/event-stream with SSE framing instead of application/json.
             "stateless_http": True,
             "middleware": [
+                Middleware(_TraceDiagnosticMiddleware, mcp_path=path),
                 Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),
                 Middleware(_KeycloakAuthMiddleware, mcp_path=path),
                 Middleware(_EventLoggingMiddleware, mcp_path=path),
