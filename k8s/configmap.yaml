@@ -56,7 +56,7 @@ data:
   #   - /riai/tools/llm/api_version
   #   - /riai/tools/llm/deployment
   # ==========================================================================
-  LLM_API_BASE: '${DEFAULT_LITELLM_PROXY_URL}'
+  LLM_API_BASE: '${ENVIRONMENT_URL}/litellm/'
   #LLM_API_KEY: '${LLM_API_KEY}'
   #LLM_API_VERSION: '2024-12-01-preview'
   #LLM_DEPLOYMENT: 'gpt-5.2-chat'

@@ -73,7 +73,7 @@ async def test_extract_context_with_llm_emits_litellm_usage_event():
 
     with patch.dict(os.environ, env_vars), \
          patch(
-             "reinvention_ai_tools.mcp_server.tools_jtbd.tool_rfp_generate_presentation_claude_skills.llm.calls.AsyncOpenAI",
+             "openai.AsyncOpenAI",
              return_value=mock_client_instance,
          ), \
          patch(
