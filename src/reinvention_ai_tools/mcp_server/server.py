@@ -114,12 +114,18 @@ class _TraceDiagnosticMiddleware:
         amzn = raw_headers.get("x-amzn-trace-id")
 
         propagated_trace_id: str | None = None
+        otel_current_trace_id: str | None = None
         try:
             from opentelemetry import propagate, trace as _otel_trace
+            # What the propagator would extract from raw headers (independent of context attachment)
             extracted_ctx = propagate.extract(raw_headers)
             sc = _otel_trace.get_current_span(extracted_ctx).get_span_context()
             if sc.is_valid:
                 propagated_trace_id = format(sc.trace_id, "032x")
+            # What OTel is actually using right now — set by OpenTelemetryMiddleware if it ran above us
+            current_sc = _otel_trace.get_current_span().get_span_context()
+            if current_sc.is_valid:
+                otel_current_trace_id = format(current_sc.trace_id, "032x")
         except Exception as exc:
             _logger.warning("INCOMING-TRACE propagator-extract-failed", error=str(exc))
 
@@ -131,6 +137,7 @@ class _TraceDiagnosticMiddleware:
             tracestate=ts,
             x_amzn_trace_id=amzn,
             propagated_trace_id=propagated_trace_id,
+            otel_current_trace_id=otel_current_trace_id,
             all_headers=raw_headers,
         )
 
@@ -704,6 +711,13 @@ def run_server(
             #"json_response": True, # converting the mcp to SSE transport from streamable-http, we need to disable the json_response to allow streaming responses. The mcp protocol messages are still JSON objects, but they are sent as text/event-stream with SSE framing instead of application/json.
             "stateless_http": True,
             "middleware": [
+                # Trace propagation is handled by opentelemetry-instrumentation-starlette
+                # (loaded via OTEL_PYTHON_INSTRUMENTATIONS env var). It patches the
+                # Starlette class FastMCP uses internally, so every incoming request
+                # has its W3C traceparent extracted and attached automatically — no
+                # explicit middleware needed here. _TraceDiagnosticMiddleware logs both
+                # the raw header and the resulting otel_current_trace_id so we can
+                # confirm the auto-instrumentation actually wired up.
                 Middleware(_TraceDiagnosticMiddleware, mcp_path=path),
                 Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),
                 Middleware(_KeycloakAuthMiddleware, mcp_path=path),
