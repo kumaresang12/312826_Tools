@@ -125,5 +125,5 @@ data:
   OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: "true"
   OTEL_PYTHON_LOG_LEVEL: "info"
   # Python Instrumentations
-  OTEL_PYTHON_INSTRUMENTATIONS: "httpx,fastapi,sqlalchemy,redis"
+  OTEL_PYTHON_INSTRUMENTATIONS: "httpx,fastapi,starlette,sqlalchemy,redis"
   OTEL_PYTHON_INSTRUMENTATION_HTTPX_CAPTURE_HEADERS_SANITIZE_FIELDS: "authorization,cookie,x-api-key,x-auth-token"
