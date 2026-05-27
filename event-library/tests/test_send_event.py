@@ -1,6 +1,7 @@
 """Basic smoke tests for reinvention-ai-kafka."""
 import base64
 import json
+import uuid
 import pytest
 from unittest.mock import AsyncMock, patch
 from event_library import send_event, EventContext
@@ -50,9 +51,9 @@ async def test_send_event_preserves_explicit_null_fields_in_kafka_event():
     _, kwargs = mock_publish.call_args
     assert kwargs["event"]["tenant_id"] is None
     assert kwargs["event"]["trace_id"] is None
-    assert kwargs["event"]["run_id"] is None
+    assert str(uuid.UUID(kwargs["event"]["run_id"])) == kwargs["event"]["run_id"]
     assert kwargs["event"]["region"] is None
-    assert kwargs["event"]["schema_version"] is None
+    assert kwargs["event"]["schema_version"] == "1.0.0"
     assert kwargs["event"]["status"] is None
 
 
@@ -139,6 +140,26 @@ async def test_send_event_preserves_trace_and_run_id_without_rewriting():
     assert kwargs["event"]["run_id"] == body_run_id
     assert "traceparent" not in kwargs["headers"]
     assert "trace_id" not in kwargs["headers"]
+
+
+@pytest.mark.asyncio
+async def test_send_event_preserves_active_status():
+    with patch(
+        "event_library.event_service.KafkaPublishService.publish",
+        new_callable=AsyncMock,
+    ) as mock_publish:
+        await send_event(
+            event_type="tools.tool.registered",
+            context=EventContext(
+                tenant_id="t-1",
+                user_id="u-1",
+                status="active",
+            ),
+            payload={"tool_id": "test-tool"},
+        )
+
+    _, kwargs = mock_publish.call_args
+    assert kwargs["event"]["status"] == "active"
 
 
 def test_sanitise_context_prefers_otel_trace_id_over_body_trace_id():
