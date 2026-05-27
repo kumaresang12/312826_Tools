@@ -56,7 +56,7 @@ data:
   #   - /riai/tools/llm/api_version
   #   - /riai/tools/llm/deployment
   # ==========================================================================
-  LLM_API_BASE: '${DEFAULT_LITELLM_PROXY_URL}'
+  LLM_API_BASE: '${ENVIRONMENT_URL}/litellm/'
   #LLM_API_KEY: '${LLM_API_KEY}'
   #LLM_API_VERSION: '2024-12-01-preview'
   #LLM_DEPLOYMENT: 'gpt-5.2-chat'
@@ -76,12 +76,12 @@ data:
   EXPECTED_AUDIENCE: 'tools-backend-core'
   MCP_REQUIRED_ROLES: '["manager"]'
   KEYCLOAK_JWKS_URL: '${KEYCLOAK_JWKS_URL}'
-  VERIFY_TOKEN_SIGNATURE: 'false'
-  MCP_AUTH_ENABLED: 'false'
+  VERIFY_TOKEN_SIGNATURE: 'true'
+  MCP_AUTH_ENABLED: 'true'
   KEYCLOAK_CLIENT_ID: '${KEYCLOAK_CLIENT_ID}'
   KEYCLOAK_CLIENT_SECRET: '${KEYCLOAK_CLIENT_SECRET}'
-  BACKEND_REQUIRED_ROLES: '["tools_executor","tools_admin","manager"]'
-  BACKEND_AUTH_ENABLED: 'false'
+  BACKEND_REQUIRED_ROLES: '["tools_executor","tools_admin","manager","viewer"]'
+  BACKEND_AUTH_ENABLED: 'true'
   #BACKEND_EXPECTED_AUDIENCE=
   
   # ==========================================================================
