@@ -89,9 +89,17 @@ data:
   # Tool_Specific_Settings: 'true'  
   # ==========================================================================
 
+  # ==========================================================================
+  # Kafka
+  # ==========================================================================
+  KAFKA_BOOTSTRAP_SERVERS: 'kafka-cluster-kafka-bootstrap.kafka.svc.cluster.local:9092'
+  KAFKA_TOPIC_PREFIX: 'tools'
+
   PPT_SHOW_INFERRED_IN_SLIDE_DECK: 'true'
   ANTHROPIC_FOUNDRY_RESOURCE: ""
   ANTHROPIC_FOUNDRY_BASE_URL: '${ANTHROPIC_ENDPOINT_URL}'
   ANTHROPIC_FOUNDRY_API_KEY: '${ANTHROPIC_API_KEY}'
   ANTHROPIC_FOUNDRY_MODEL: 'claude-opus-4-6-sbx'
   ANTHROPIC_FOUNDRY_API_KEY_SECRET_NAME: "llm/riai-ctr-sbx-azure-claudeopus46-v1"
+
+  NOTIFICATION_SERVICE_URL: '${ENVIRONMENT_URL}/riai/notification-service'
