@@ -204,18 +204,29 @@ def enforce_partitions(
     *,
     start_after_payload_index: int = 1,
     sanitize_header: Callable[[Any], str],
+    group_size: int = 5,
 ) -> list[dict[str, Any]]:
-    """Ensure each content slide is preceded by a partition slide (deterministic exec flow guard)."""
+    """Ensure content slides are grouped under partitions (3-5 slides per section)."""
     enforced: list[dict[str, Any]] = []
+    content_since_partition = 0
+    group_size = max(2, int(group_size or 3))
+
     for idx, s in enumerate(ppt_payload):
         if not isinstance(s, dict):
             continue
         st = str(s.get("type") or "").strip().lower()
+
+        if st == "partition":
+            enforced.append(s)
+            content_since_partition = 0
+            continue
+
         is_content = st not in ("partition", "closing")
         if idx >= start_after_payload_index and is_content:
             prev = enforced[-1] if enforced else None
             prev_type = str(prev.get("type") or "").strip().lower() if isinstance(prev, dict) else ""
-            if prev_type != "partition":
+            needs_partition = (content_since_partition == 0) or (content_since_partition >= group_size)
+            if needs_partition and prev_type != "partition":
                 header = sanitize_header(s.get("header") or "Section")
                 enforced.append(
                     {
@@ -227,8 +238,76 @@ def enforce_partitions(
                         "slide_id": f"SEC_{str(s.get('slide_id') or idx)}",
                     }
                 )
+                content_since_partition = 0
         enforced.append(s)
+        if is_content:
+            content_since_partition += 1
     return enforced
+
+
+def reshape_slides_for_density(
+    ppt_payload: list[dict[str, Any]],
+    *,
+    toc_bullet_cap: int = 7,
+    bullet_cap: int = 7,
+    two_column_bullet_cap: int = 6,
+    smartart_item_cap: int = 6,
+) -> list[dict[str, Any]]:
+    """Deterministically reduce crowding and split dense bullet slides."""
+    out: list[dict[str, Any]] = []
+
+    for s in ppt_payload:
+        if not isinstance(s, dict):
+            continue
+
+        slide = dict(s)
+        st = str(slide.get("type") or "").strip().lower()
+        header = str(slide.get("header") or "").strip()
+        header_lc = header.lower()
+        is_toc = "table of contents" in header_lc or header_lc in {"contents", "agenda"}
+
+        if st == "smartart" and isinstance(slide.get("items"), list):
+            slide["items"] = [str(x) for x in slide.get("items") or []][:smartart_item_cap]
+            out.append(slide)
+            continue
+
+        if st == "two_column" and isinstance(slide.get("columns"), list):
+            cols = []
+            for c in slide.get("columns") or []:
+                if isinstance(c, dict):
+                    col = dict(c)
+                    if isinstance(col.get("bullets"), list):
+                        col["bullets"] = [str(x) for x in col.get("bullets") or []][:two_column_bullet_cap]
+                    cols.append(col)
+            slide["columns"] = cols
+            out.append(slide)
+            continue
+
+        if st == "bullet_standard" and isinstance(slide.get("bullets"), list):
+            bullets = [str(x) for x in slide.get("bullets") or [] if str(x).strip()]
+            cap = toc_bullet_cap if is_toc else bullet_cap
+            if len(bullets) <= cap:
+                slide["bullets"] = bullets
+                out.append(slide)
+                continue
+
+            chunks = [bullets[i : i + cap] for i in range(0, len(bullets), cap)]
+            first = dict(slide)
+            first["bullets"] = chunks[0]
+            out.append(first)
+
+            if not is_toc:
+                for idx, chunk in enumerate(chunks[1:], start=2):
+                    follow = dict(slide)
+                    follow["header"] = f"{header} (cont. {idx})" if header else f"Continuation ({idx})"
+                    follow["bullets"] = chunk
+                    follow["slide_id"] = f"{str(slide.get('slide_id') or header or 'S')}_CONT_{idx}"
+                    out.append(follow)
+            continue
+
+        out.append(slide)
+
+    return out
 
 
 def apply_deck_enforcements(
@@ -239,6 +318,7 @@ def apply_deck_enforcements(
     sanitize_header: Callable[[Any], str],
     parse_numeric: Callable[[Any], float | None],
     partition_start_after_payload_index: int = 2,
+    partition_group_size: int = 5,
     bullet_min_words: int = 30,
 ) -> list[dict[str, Any]]:
     """Pre-render enforcement layer: deterministic fixes + (optional) fail-fast guards."""
@@ -276,10 +356,12 @@ def apply_deck_enforcements(
         sanitize_text=sanitize_text,
         parse_numeric=parse_numeric,
     )
+    payload = reshape_slides_for_density(payload)
     payload = enforce_partitions(
         payload,
         start_after_payload_index=partition_start_after_payload_index,
         sanitize_header=sanitize_header,
+        group_size=partition_group_size,
     )
     for s in payload:
         enforce_bullet_wordcount_with_speaker_notes(s, min_words=bullet_min_words)

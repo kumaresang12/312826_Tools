@@ -587,6 +587,7 @@ def proposal_blueprint_to_synthesis(
     }
     max_bullets = max_bullets_per_slide_blueprint
     toc_entries: list[str] = []
+    has_toc_slide = False
     for s in slides_in:
         if not isinstance(s, dict):
             continue
@@ -597,6 +598,7 @@ def proposal_blueprint_to_synthesis(
         if layout in {"title", "closing", "section"}:
             continue
         if _looks_like_toc_header(title):
+            has_toc_slide = True
             continue
         toc_entries.append(title)
     toc_entries = list(dict.fromkeys(toc_entries))[:12]
@@ -613,13 +615,33 @@ def proposal_blueprint_to_synthesis(
             content = {}
         purpose = sanitize_text(s.get("purpose", ""), max_len=220)
         source_quotes = coerce_clean_list(s.get("source_quotes"), max_items=3, max_len=260)
+        speaker_notes = ""
+
+        # TOC must always be a bullet agenda slide; never chart/table/smartart.
+        if _looks_like_toc_header(title):
+            has_toc_slide = True
+            toc_bullets = [sanitize_text(x, max_len=80) for x in toc_entries if sanitize_text(x, max_len=80)]
+            if not toc_bullets:
+                toc_bullets = ["Executive Summary", "Current State", "Target State", "Roadmap", "Next Steps"]
+            ppt_payload.append(
+                {
+                    "type": "bullet_standard",
+                    "header": title,
+                    "bullets": toc_bullets,
+                    "purpose": purpose,
+                    "source_quotes": source_quotes,
+                    "slide_id": slide_id,
+                    "speaker_notes": "",
+                }
+            )
+            continue
 
         if slide_type == "title":
             deck_title = title or deck_title
             deck_subtitle = sanitize_text(content.get("subtitle"), max_len=120) or None
             continue
         if slide_type == "partition":
-            ppt_payload.append({"type": "partition", "header": title, "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id})
+            ppt_payload.append({"type": "partition", "header": title, "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id, "speaker_notes": speaker_notes})
             continue
         if slide_type == "two_column":
             bullets_left = _coerce_list_preserving_inferred(
@@ -634,7 +656,7 @@ def proposal_blueprint_to_synthesis(
                 sanitize_text=sanitize_text,
                 max_len=1200,
             )
-            ppt_payload.append({"type": "two_column", "header": title, "columns": [{"col_header": "Key points", "bullets": bullets_left or ["—"]}, {"col_header": "Details", "bullets": bullets_right or ["—"]}], "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id})
+            ppt_payload.append({"type": "two_column", "header": title, "columns": [{"col_header": "Key points", "bullets": bullets_left or ["—"]}, {"col_header": "Details", "bullets": bullets_right or ["—"]}], "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id, "speaker_notes": speaker_notes})
             continue
         if slide_type == "table":
             tbl = content.get("table") or {}
@@ -642,7 +664,7 @@ def proposal_blueprint_to_synthesis(
             rows = tbl.get("rows") or []
             if isinstance(rows, list):
                 rows = [[sanitize_text(c, max_len=90) for c in (row if isinstance(row, list) else [row])[:8]] for row in rows[:15]]
-            ppt_payload.append({"type": "table", "header": title, "headers": headers, "rows": rows, "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id})
+            ppt_payload.append({"type": "table", "header": title, "headers": headers, "rows": rows, "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id, "speaker_notes": speaker_notes})
             continue
         if slide_type == "chart":
             ch = content.get("chart") or {}
@@ -686,7 +708,7 @@ def proposal_blueprint_to_synthesis(
             for co in callouts:
                 if isinstance(co, dict) and (co.get("label") or co.get("value")):
                     bullets_from_callouts.append(f"{co.get('label', '')}: {co.get('value', '')} {co.get('unit', '')}".strip())
-            ppt_payload.append({"type": "chart", "header": title, "chart_type": chart_type, "chart_data": chart_data, "bullets": bullets_from_callouts, "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id})
+            ppt_payload.append({"type": "chart", "header": title, "chart_type": chart_type, "chart_data": chart_data, "bullets": bullets_from_callouts, "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id, "speaker_notes": speaker_notes})
             continue
         if slide_type == "smartart":
             items = _coerce_list_preserving_inferred(
@@ -699,7 +721,7 @@ def proposal_blueprint_to_synthesis(
             if diagram_type not in ("process", "cycle", "pyramid", "matrix"):
                 diagram_type = "process"
             if items:
-                ppt_payload.append({"type": "smartart", "header": title, "items": items, "diagram_type": diagram_type, "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id})
+                ppt_payload.append({"type": "smartart", "header": title, "items": items, "diagram_type": diagram_type, "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id, "speaker_notes": speaker_notes})
             else:
                 bullets_fb = _coerce_list_preserving_inferred(
                     content.get("bullets_left") or content.get("bullets_right"),
@@ -707,7 +729,7 @@ def proposal_blueprint_to_synthesis(
                     sanitize_text=sanitize_text,
                     max_len=1200,
                 )
-                ppt_payload.append({"type": "bullet_standard", "header": title, "bullets": bullets_fb or [purpose] if purpose else ["—"], "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id})
+                ppt_payload.append({"type": "bullet_standard", "header": title, "bullets": bullets_fb or [purpose] if purpose else ["—"], "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id, "speaker_notes": speaker_notes})
             continue
         bullets_left = _coerce_list_preserving_inferred(
             content.get("bullets_left"),
@@ -731,11 +753,34 @@ def proposal_blueprint_to_synthesis(
             b for b in (_clean_line(x, sanitize_text=sanitize_text, max_len=420) for x in all_bullets)
             if b
         ]
-        if _looks_like_toc_header(title):
-            all_bullets = [sanitize_text(x, max_len=80) for x in toc_entries] or all_bullets
         if not all_bullets:
             all_bullets = [purpose] if purpose else ["—"]
-        ppt_payload.append({"type": "closing" if slide_type == "closing" else "bullet_standard", "header": title, "bullets": all_bullets, "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id})
+        ppt_payload.append({"type": "closing" if slide_type == "closing" else "bullet_standard", "header": title, "bullets": all_bullets, "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id, "speaker_notes": speaker_notes})
+
+    # Ensure TOC is always present for deck navigation.
+    if not has_toc_slide and ppt_payload:
+        section_headers = [
+            sanitize_text(s.get("header"), max_len=80)
+            for s in ppt_payload
+            if isinstance(s, dict)
+            and s.get("type") not in {"partition", "closing"}
+            and sanitize_text(s.get("header"), max_len=80)
+            and not _looks_like_toc_header(str(s.get("header")))
+        ]
+        section_headers = list(dict.fromkeys(section_headers))[:12]
+        if not section_headers:
+            section_headers = ["Executive Summary", "Current State", "Target State", "Roadmap", "Next Steps"]
+        toc_slide = {
+            "type": "bullet_standard",
+            "header": "Table of Contents",
+            "bullets": section_headers,
+            "purpose": "Agenda for the executive presentation",
+            "source_quotes": [],
+            "slide_id": "S02",
+            "speaker_notes": "",
+        }
+        insert_idx = 1 if len(ppt_payload) >= 1 else 0
+        ppt_payload.insert(insert_idx, toc_slide)
 
     correlated_summary = {"context": [deck_title], "current_state": [], "gaps": [], "recommendations": [], "roadmap": [], "risks": [], "metrics": []}
     return {
@@ -747,6 +792,7 @@ def proposal_blueprint_to_synthesis(
         "deck_subtitle": deck_subtitle,
         "client_name": blueprint.get("client_name"),
         "region": blueprint.get("region"),
+        "palette_id": blueprint.get("palette_id"),
     }
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 from io import BytesIO
 from pathlib import Path
@@ -12,10 +13,17 @@ from pptx.dml.color import RGBColor
 from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
-from pptx.util import Inches, Pt
+from pptx.oxml.ns import qn
+from pptx.util import Emu, Inches, Pt
 
 from .enforcement import apply_deck_enforcements
+from .palettes import Palette, get_palette, hex_to_rgb
 from .smartart import add_smartart_slide
+
+logger = logging.getLogger(__name__)
+
+WIDESCREEN_WIDTH_IN = 13.333
+WIDESCREEN_HEIGHT_IN = 7.5
 
 _INFERRED_TAG = "<inferred>"
 _INFERRED_FOOTNOTE = "* Indicates information inferred from provided data."
@@ -160,7 +168,7 @@ def _reshape_textbox_for_lines(
         return
 
 
-def _dynamic_body_font_size(lines: list[str], *, max_pt: int = 18, min_pt: int = 12) -> Pt:
+def _dynamic_body_font_size(lines: list[str], *, max_pt: int = 18, min_pt: int = 14) -> Pt:
     """Pick a font size based on estimated content density."""
     if not lines:
         return Pt(max_pt)
@@ -174,6 +182,140 @@ def _dynamic_body_font_size(lines: list[str], *, max_pt: int = 18, min_pt: int =
     ratio = (22 - est_wrapped) / (22 - 6)
     size = min_pt + (max_pt - min_pt) * ratio
     return Pt(size)
+
+
+def _apply_gradient_fill(shape, primary_hex: str, secondary_hex: str, *, angle: float = 135.0) -> None:
+    try:
+        shape.fill.gradient()
+        shape.fill.gradient_angle = angle
+        stops = shape.fill.gradient_stops
+        r1, g1, b1 = hex_to_rgb(primary_hex)
+        r2, g2, b2 = hex_to_rgb(secondary_hex)
+        stops[0].color.rgb = RGBColor(r1, g1, b1)
+        stops[0].position = 0.0
+        stops[1].color.rgb = RGBColor(r2, g2, b2)
+        stops[1].position = 1.0
+    except Exception:
+        shape.fill.solid()
+        r, g, b = hex_to_rgb(primary_hex)
+        shape.fill.fore_color.rgb = RGBColor(r, g, b)
+
+
+def _apply_shadow(shape, *, blur_pt: int = 6, offset_pt: int = 3, opacity: float = 0.18) -> None:
+    """Apply an outer drop shadow to a shape for visual depth (body text boxes only)."""
+    try:
+        from pptx.oxml import parse_xml
+
+        sp = shape._element
+        spPr = sp.find(qn("p:spPr"))
+        if spPr is None:
+            spPr = sp.find(qn("a:spPr"))
+        if spPr is None:
+            return
+
+        # Remove existing effectLst if any
+        for old in spPr.findall(qn("a:effectLst")):
+            spPr.remove(old)
+
+        blur_emu = int(Emu(Pt(blur_pt)))
+        dist_emu = int(Emu(Pt(offset_pt)))
+        alpha_val = int((1.0 - opacity) * 100000)
+
+        effect_xml = (
+            f'<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            f'<a:outerShdw blurRad="{blur_emu}" dist="{dist_emu}" dir="2700000" algn="tl" rotWithShape="0">'
+            f'<a:srgbClr val="000000"><a:alpha val="{alpha_val}"/></a:srgbClr>'
+            f'</a:outerShdw></a:effectLst>'
+        )
+        effect_elem = parse_xml(effect_xml)
+        spPr.append(effect_elem)
+    except Exception:
+        pass
+
+
+def _apply_slide_background(slide, palette: "Palette") -> None:
+    """Apply a subtle gradient background to a slide using palette colors."""
+    try:
+        bg = slide.background
+        fill = bg.fill
+        fill.gradient()
+        fill.gradient_angle = 160.0
+        stops = fill.gradient_stops
+
+        # Use a very light version of the palette bg color → white gradient
+        bg_r, bg_g, bg_b = hex_to_rgb(palette.bg)
+        # Slightly tint the bg toward the primary for richness
+        pr, pg, pb = hex_to_rgb(palette.primary)
+        tint_r = min(255, bg_r + int((pr - bg_r) * 0.04))
+        tint_g = min(255, bg_g + int((pg - bg_g) * 0.04))
+        tint_b = min(255, bg_b + int((pb - bg_b) * 0.04))
+
+        stops[0].color.rgb = RGBColor(tint_r, tint_g, tint_b)
+        stops[0].position = 0.0
+        stops[1].color.rgb = RGBColor(bg_r, bg_g, bg_b)
+        stops[1].position = 1.0
+    except Exception:
+        pass
+
+
+def _get_blank_layout(presentation: Presentation):
+    """Return the blankest available layout to avoid pre-existing placeholder overlap."""
+    layouts = presentation.slide_layouts
+    # Prefer layout with fewest placeholders (usually index 6 = "Blank")
+    best = None
+    min_placeholders = 999
+    for layout in layouts:
+        count = len(layout.placeholders)
+        if count < min_placeholders:
+            min_placeholders = count
+            best = layout
+    # Fallback: if all have many placeholders, use last or index 6
+    if best is None:
+        best = layouts[6] if len(layouts) > 6 else layouts[-1]
+    return best
+
+
+def _add_speaker_notes(slide, notes_text: str) -> None:
+    # Speaker notes are disabled for this tool output.
+    return
+
+
+def _add_slide_number(slide, presentation: Presentation, slide_index: int) -> None:
+    try:
+        num_box = slide.shapes.add_textbox(
+            presentation.slide_width - Inches(1.2),
+            presentation.slide_height - Inches(0.35),
+            Inches(0.9),
+            Inches(0.25),
+        )
+        tf = num_box.text_frame
+        _set_text_frame_padding(tf, top=1, bottom=1, left=2, right=2)
+        tf.text = str(slide_index)
+        p = tf.paragraphs[0]
+        p.alignment = PP_ALIGN.RIGHT
+        p.font.size = Pt(9)
+        p.font.color.rgb = RGBColor(150, 150, 150)
+    except Exception:
+        pass
+
+
+def _add_underline_accent(slide, left, top, width, palette: Palette) -> None:
+    try:
+        r, g, b = hex_to_rgb(palette.accent)
+        line_shape = slide.shapes.add_shape(
+            MSO_SHAPE.RECTANGLE, left, top, width, Pt(4),
+        )
+        line_shape.fill.solid()
+        line_shape.fill.fore_color.rgb = RGBColor(r, g, b)
+        line_shape.line.fill.background()
+    except Exception:
+        pass
+
+
+def _palette_color(palette: Palette, field: str) -> RGBColor:
+    hex_val = getattr(palette, field, palette.primary)
+    r, g, b = hex_to_rgb(hex_val)
+    return RGBColor(r, g, b)
 
 
 def resolve_template_path(explicit_template_path: str | None) -> str | None:
@@ -195,8 +337,16 @@ def _load_presentation(template_path: str | None) -> Presentation:
     if template_path:
         path = Path(template_path)
         if path.exists():
-            return Presentation(str(path))
-    return Presentation()
+            presentation = Presentation(str(path))
+        else:
+            presentation = Presentation()
+    else:
+        presentation = Presentation()
+
+    # Enforce widescreen for all generated decks, including template-backed decks.
+    presentation.slide_width = Inches(WIDESCREEN_WIDTH_IN)
+    presentation.slide_height = Inches(WIDESCREEN_HEIGHT_IN)
+    return presentation
 
 
 def _get_template_first_last_layouts(presentation: Presentation) -> tuple[Any, Any]:
@@ -269,6 +419,7 @@ def _add_title_slide(
     *,
     sanitize_header: Callable[[Any], str],
     template_first_layout: Any = None,
+    palette: Palette | None = None,
 ) -> None:
     if template_first_layout is not None and len(presentation.slides) == 0:
         slide = presentation.slides.add_slide(template_first_layout)
@@ -295,29 +446,52 @@ def _add_title_slide(
                 if stf.paragraphs:
                     stf.paragraphs[0].font.size = Pt(20)
         return
-    layout = presentation.slide_layouts[0] if len(presentation.slide_layouts) > 0 else presentation.slide_layouts[0]
+    layout = _get_blank_layout(presentation)
     slide = presentation.slides.add_slide(layout)
     _clear_slide_text_shapes(slide)
-    _set_slide_title(slide, presentation, title, sanitize_header=sanitize_header)
+    # Apply a bold gradient background for the title slide
+    pal = palette or get_palette(None)
+    try:
+        bg = slide.background
+        fill = bg.fill
+        fill.gradient()
+        fill.gradient_angle = 160.0
+        stops = fill.gradient_stops
+        r1, g1, b1 = hex_to_rgb(pal.primary)
+        r2, g2, b2 = hex_to_rgb(pal.secondary)
+        stops[0].color.rgb = RGBColor(r1, g1, b1)
+        stops[0].position = 0.0
+        stops[1].color.rgb = RGBColor(r2, g2, b2)
+        stops[1].position = 1.0
+    except Exception:
+        pass
+    # Title text centered on the colored background
+    title_box = slide.shapes.add_textbox(
+        Inches(0.8), Inches(1.8), presentation.slide_width - Inches(1.6), Inches(1.6)
+    )
+    tf = title_box.text_frame
+    _enable_text_autofit(tf)
+    _set_text_frame_padding(tf, top=6, bottom=6, left=4, right=4)
+    tf.text = sanitize_header(title)
+    tf.paragraphs[0].font.size = Pt(36)
+    tf.paragraphs[0].font.bold = True
+    tf.paragraphs[0].font.color.rgb = RGBColor(255, 255, 255)
+    tf.paragraphs[0].alignment = PP_ALIGN.CENTER
     if subtitle:
-        try:
-            if len(slide.placeholders) > 1:
-                slide.placeholders[1].text = subtitle
-            else:
-                raise ValueError("Subtitle placeholder missing")
-        except Exception:
-            sub_box = slide.shapes.add_textbox(
-                Inches(0.8),
-                Inches(1.6),
-                presentation.slide_width - Inches(1.6),
-                Inches(0.8),
-            )
-            stf = sub_box.text_frame
-            _enable_text_autofit(stf)
-            _set_text_frame_padding(stf, top=4, bottom=4, left=4, right=4)
-            stf.text = subtitle
-            if stf.paragraphs:
-                stf.paragraphs[0].font.size = Pt(20)
+        sub_box = slide.shapes.add_textbox(
+            Inches(0.8),
+            Inches(3.6),
+            presentation.slide_width - Inches(1.6),
+            Inches(0.8),
+        )
+        stf = sub_box.text_frame
+        _enable_text_autofit(stf)
+        _set_text_frame_padding(stf, top=4, bottom=4, left=4, right=4)
+        stf.text = subtitle
+        if stf.paragraphs:
+            stf.paragraphs[0].font.size = Pt(20)
+            stf.paragraphs[0].font.color.rgb = RGBColor(240, 240, 240)
+            stf.paragraphs[0].alignment = PP_ALIGN.CENTER
 
 
 def _add_closing_slide(
@@ -326,6 +500,7 @@ def _add_closing_slide(
     *,
     sanitize_header: Callable[[Any], str],
     template_last_layout: Any = None,
+    palette: Palette | None = None,
 ) -> None:
     if template_last_layout is not None:
         slide = presentation.slides.add_slide(template_last_layout)
@@ -336,10 +511,36 @@ def _add_closing_slide(
         except Exception:
             pass
         return
-    layout = presentation.slide_layouts[5] if len(presentation.slide_layouts) > 5 else presentation.slide_layouts[1]
+    layout = _get_blank_layout(presentation)
     slide = presentation.slides.add_slide(layout)
     _clear_slide_text_shapes(slide)
-    _set_slide_title(slide, presentation, text, sanitize_header=sanitize_header)
+    # Apply gradient background for closing slide
+    pal = palette or get_palette(None)
+    try:
+        bg = slide.background
+        fill = bg.fill
+        fill.gradient()
+        fill.gradient_angle = 160.0
+        stops = fill.gradient_stops
+        r1, g1, b1 = hex_to_rgb(pal.primary)
+        r2, g2, b2 = hex_to_rgb(pal.secondary)
+        stops[0].color.rgb = RGBColor(r1, g1, b1)
+        stops[0].position = 0.0
+        stops[1].color.rgb = RGBColor(r2, g2, b2)
+        stops[1].position = 1.0
+    except Exception:
+        pass
+    box = slide.shapes.add_textbox(
+        Inches(0.8), Inches(2.2), presentation.slide_width - Inches(1.6), Inches(1.6)
+    )
+    tf = box.text_frame
+    _enable_text_autofit(tf)
+    _set_text_frame_padding(tf, top=6, bottom=6, left=4, right=4)
+    tf.text = sanitize_header(text)
+    tf.paragraphs[0].font.size = Pt(36)
+    tf.paragraphs[0].font.bold = True
+    tf.paragraphs[0].font.color.rgb = RGBColor(255, 255, 255)
+    tf.paragraphs[0].alignment = PP_ALIGN.CENTER
 
 
 MAX_PARTITION_HEADER_CHARS = 42
@@ -354,15 +555,41 @@ def _partition_header_text(header: str, *, sanitize_header: Callable[[Any], str]
     ).strip() or "Section"
 
 
-def _add_partition_slide(presentation: Presentation, header: str, *, sanitize_header: Callable[[Any], str]) -> None:
-    layout = presentation.slide_layouts[5] if len(presentation.slide_layouts) > 5 else presentation.slide_layouts[1]
+def _add_partition_slide(
+    presentation: Presentation,
+    header: str,
+    *,
+    sanitize_header: Callable[[Any], str],
+    palette: Palette | None = None,
+) -> None:
+    pal = palette or get_palette(None)
+    layout = _get_blank_layout(presentation)
     slide = presentation.slides.add_slide(layout)
     _clear_slide_text_shapes(slide)
-    band = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, Inches(1.6), presentation.slide_width, Inches(2.2))
-    band.fill.solid()
-    band.fill.fore_color.rgb = RGBColor(62, 29, 126)
-    band.line.fill.background()
-    box = slide.shapes.add_textbox(Inches(0.6), Inches(2.25), presentation.slide_width - Inches(1.2), Inches(1.2))
+    # Remove all pre-existing shapes to prevent blank textbox overlaps
+    for shape in list(slide.shapes):
+        try:
+            sp = shape._element
+            sp.getparent().remove(sp)
+        except Exception:
+            continue
+    # Apply a bold gradient background for the partition slide
+    try:
+        bg = slide.background
+        fill = bg.fill
+        fill.gradient()
+        fill.gradient_angle = 135.0
+        stops = fill.gradient_stops
+        r1, g1, b1 = hex_to_rgb(pal.primary)
+        r2, g2, b2 = hex_to_rgb(pal.secondary)
+        stops[0].color.rgb = RGBColor(r1, g1, b1)
+        stops[0].position = 0.0
+        stops[1].color.rgb = RGBColor(r2, g2, b2)
+        stops[1].position = 1.0
+    except Exception:
+        pass
+    # Center the partition title text
+    box = slide.shapes.add_textbox(Inches(0.8), Inches(2.0), presentation.slide_width - Inches(1.6), Inches(1.6))
     tf = box.text_frame
     tf.word_wrap = True
     _enable_text_autofit(tf)
@@ -383,6 +610,16 @@ _COLUMN_SMARTART_PALETTE = [
 ]
 
 
+def _build_column_palette(palette: Palette | None) -> list[RGBColor]:
+    if palette is None:
+        return list(_COLUMN_SMARTART_PALETTE)
+    return [
+        _palette_color(palette, "primary"),
+        _palette_color(palette, "secondary"),
+        _palette_color(palette, "accent"),
+    ]
+
+
 def _add_two_column_slide(
     presentation: Presentation,
     header: str,
@@ -391,10 +628,13 @@ def _add_two_column_slide(
     sanitize_header: Callable[[Any], str],
     coerce_clean_list: Callable[[Any, int, int], list[str]],
     max_bullets: int,
+    palette: Palette | None = None,
 ) -> None:
-    layout = presentation.slide_layouts[5] if len(presentation.slide_layouts) > 5 else presentation.slide_layouts[1]
+    layout = _get_blank_layout(presentation)
     slide = presentation.slides.add_slide(layout)
     _clear_slide_text_shapes(slide)
+    if palette:
+        _apply_slide_background(slide, palette)
     _set_slide_title(slide, presentation, header, sanitize_header=sanitize_header)
     num_cols = max(2, len([c for c in columns if isinstance(c, dict)]))
     left_margin = Inches(0.5)
@@ -404,6 +644,7 @@ def _add_two_column_slide(
     top = Inches(1.5)
     max_h = presentation.slide_height - top - Inches(0.5)
     min_h = Inches(1.8)
+    col_colors = _build_column_palette(palette)
     header_size, bullet_size = Pt(18), Pt(15)
     white = RGBColor(255, 255, 255)
     for idx in range(num_cols):
@@ -422,9 +663,11 @@ def _add_two_column_slide(
             max_height_emu=int(max_h),
         )
         shape.fill.solid()
-        shape.fill.fore_color.rgb = _COLUMN_SMARTART_PALETTE[idx % len(_COLUMN_SMARTART_PALETTE)]
+        shape.fill.fore_color.rgb = col_colors[idx % len(col_colors)]
         shape.line.color.rgb = RGBColor(255, 255, 255)
         shape.line.width = Pt(1)
+        # Shadow on column boxes for visual depth
+        _apply_shadow(shape, blur_pt=6, offset_pt=3, opacity=0.2)
         tf = shape.text_frame
         tf.clear()
         _enable_text_autofit(tf)
@@ -461,10 +704,13 @@ def _add_table_slide(
     sanitize_header: Callable[[Any], str],
     sanitize_text: Callable[[Any, int], str],
     coerce_clean_list: Callable[[Any, int, int], list[str]],
+    palette: Palette | None = None,
 ) -> None:
-    layout = presentation.slide_layouts[5] if len(presentation.slide_layouts) > 5 else presentation.slide_layouts[1]
+    layout = _get_blank_layout(presentation)
     slide = presentation.slides.add_slide(layout)
     _clear_slide_text_shapes(slide)
+    if palette:
+        _apply_slide_background(slide, palette)
     _set_slide_title(slide, presentation, header, sanitize_header=sanitize_header)
 
     clean_headers = coerce_clean_list(headers, 8, 64)
@@ -495,6 +741,12 @@ def _add_table_slide(
     table_shape = slide.shapes.add_table(row_count, col_count, left, top, table_w, table_h)
     table = table_shape.table
 
+    header_bg = _palette_color(palette, "primary") if palette else RGBColor(98, 39, 214)
+    bg_hex = (palette.bg if palette else "#FFFFFF")
+    bg_r, bg_g, bg_b = hex_to_rgb(bg_hex)
+    row_even = RGBColor(min(255, bg_r + 5), min(255, bg_g + 5), min(255, bg_b + 5))
+    row_odd = RGBColor(max(0, bg_r - 10), max(0, bg_g - 10), max(0, bg_b - 10))
+
     for c in range(col_count):
         h = clean_headers[c] if c < len(clean_headers) else f"Column {c + 1}"
         cell = table.cell(0, c)
@@ -505,7 +757,7 @@ def _add_table_slide(
         p.alignment = PP_ALIGN.CENTER
         cell.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
         cell.fill.solid()
-        cell.fill.fore_color.rgb = RGBColor(98, 39, 214)
+        cell.fill.fore_color.rgb = header_bg
         p.font.color.rgb = RGBColor(255, 255, 255)
 
     for r in range(1, row_count):
@@ -521,7 +773,7 @@ def _add_table_slide(
             p.font.size = Pt(12)
             p.alignment = PP_ALIGN.CENTER
             cell.fill.solid()
-            cell.fill.fore_color.rgb = RGBColor(244, 241, 252) if r % 2 == 0 else RGBColor(234, 226, 247)
+            cell.fill.fore_color.rgb = row_even if r % 2 == 0 else row_odd
 
 
 def _fetch_image_bytes(image_url: str) -> bytes | None:
@@ -550,7 +802,7 @@ def _add_image_with_text_slide(
     image_bytes = _fetch_image_bytes(image_url)
     if not image_bytes:
         return False
-    layout = presentation.slide_layouts[5] if len(presentation.slide_layouts) > 5 else presentation.slide_layouts[1]
+    layout = _get_blank_layout(presentation)
     slide = presentation.slides.add_slide(layout)
     _clear_slide_text_shapes(slide)
     _set_slide_title(slide, presentation, header, sanitize_header=sanitize_header)
@@ -605,10 +857,13 @@ def _add_chart_slide(
     sanitize_text: Callable[[Any, int], str],
     parse_numeric: Callable[[Any], float | None],
     coerce_clean_list: Callable[[Any, int, int], list[str]],
+    palette: Palette | None = None,
 ) -> None:
-    layout = presentation.slide_layouts[5] if len(presentation.slide_layouts) > 5 else presentation.slide_layouts[1]
+    layout = _get_blank_layout(presentation)
     slide = presentation.slides.add_slide(layout)
     _clear_slide_text_shapes(slide)
+    if palette:
+        _apply_slide_background(slide, palette)
     _set_slide_title(slide, presentation, header, sanitize_header=sanitize_header)
 
     categories = chart_data.get("categories") if isinstance(chart_data.get("categories"), list) else []
@@ -728,10 +983,13 @@ def _add_bullet_slide(
     sanitize_header: Callable[[Any], str],
     coerce_clean_list: Callable[[Any, int, int], list[str]],
     max_bullets: int,
+    palette: Palette | None = None,
 ) -> None:
-    layout = presentation.slide_layouts[1] if len(presentation.slide_layouts) > 1 else presentation.slide_layouts[0]
+    layout = _get_blank_layout(presentation)
     slide = presentation.slides.add_slide(layout)
     _clear_slide_text_shapes(slide)
+    if palette:
+        _apply_slide_background(slide, palette)
     _set_slide_title(slide, presentation, header, sanitize_header=sanitize_header)
     lines = _clean_render_lines([str(x).strip() for x in bullets[:max_bullets] if str(x).strip()]) or ["No content available."]
     min_body_h = Inches(1.8)
@@ -772,8 +1030,50 @@ def build_presentation_bytes(
     max_bullets_per_slide: int,
     max_bullets_per_slide_blueprint: int,
     show_inferred_in_slide_deck: bool = False,
+    palette_id: str | None = None,
 ) -> tuple[bytes, int, str]:
-    """Render ppt_payload into a PPTX bytes blob."""
+    """Render ppt_payload into a PPTX bytes blob.
+
+    Attempts pptxgenjs (Node.js) first for higher-quality visual output.
+    Falls back to python-pptx if Node.js/pptxgenjs is not available or fails.
+    """
+    title = str(synthesis.get("deck_title") or "Proposal PPT").strip() or "Proposal PPT"
+    ppt_payload = synthesis.get("ppt_payload", [])
+    if not isinstance(ppt_payload, list):
+        ppt_payload = []
+    total_slides_est = max(1, len(ppt_payload))
+
+    # ── Try pptxgenjs path (higher visual quality) ──────────────────────────
+    try:
+        from .pptxgen_bridge import is_pptxgenjs_available, render_with_pptxgenjs
+
+        if is_pptxgenjs_available():
+            palette = get_palette(palette_id or synthesis.get("palette_id"))
+            palette_hex = {
+                "primary": palette.primary,
+                "secondary": palette.secondary,
+                "accent": palette.accent,
+                "bg": palette.bg,
+                "text_dark": palette.text_dark,
+                "text_light": palette.text_light,
+            }
+            pptx_bytes = render_with_pptxgenjs(
+                synthesis,
+                palette_hex=palette_hex,
+                template_path=template_path,
+                timeout_seconds=60,
+            )
+            if pptx_bytes:
+                logger.info("pptxgenjs_render_used: slides=%s title=%s", total_slides_est, title)
+                return pptx_bytes, total_slides_est, title
+            logger.warning("pptxgenjs_render_returned_no_bytes_fallback: title=%s", title)
+        else:
+            logger.info("pptxgenjs_unavailable_fallback_to_python_pptx: title=%s", title)
+    except Exception as exc:
+        logger.warning("pptxgenjs_fallback_to_python_pptx: title=%s error=%s", title, str(exc))
+
+    # ── Fallback: python-pptx rendering ─────────────────────────────────────
+    palette = get_palette(palette_id or synthesis.get("palette_id"))
     presentation = _load_presentation(template_path)
     template_first_layout, template_last_layout = _get_template_first_last_layouts(presentation)
     _clear_existing_slides(presentation)
@@ -786,7 +1086,7 @@ def build_presentation_bytes(
 
     # Do not use template first layout for title slide because some templates
     # carry static master text (e.g., event footer/tagline) that should not appear.
-    _add_title_slide(presentation, title, subtitle, sanitize_header=sanitize_header, template_first_layout=None)
+    _add_title_slide(presentation, title, subtitle, sanitize_header=sanitize_header, template_first_layout=None, palette=palette)
     total_slides = 1
 
     ppt_payload = synthesis.get("ppt_payload", [])
@@ -800,6 +1100,7 @@ def build_presentation_bytes(
         sanitize_header=sanitize_header,
         parse_numeric=parse_numeric,
         partition_start_after_payload_index=2,
+        partition_group_size=5,
         bullet_min_words=14,
     )
 
@@ -886,7 +1187,7 @@ def build_presentation_bytes(
         footnote_added_for_payload = False
 
         if slide_type == "partition":
-            _add_partition_slide(presentation, header, sanitize_header=sanitize_header)
+            _add_partition_slide(presentation, header, sanitize_header=sanitize_header, palette=palette)
             created_slide = presentation.slides[-1]
         elif slide_type == "two_column":
             columns = slide.get("columns", [])
@@ -897,6 +1198,7 @@ def build_presentation_bytes(
                 sanitize_header=sanitize_header,
                 coerce_clean_list=coerce_clean_list,
                 max_bullets=max_bullets_per_slide_blueprint,
+                palette=palette,
             )
             created_slide = presentation.slides[-1]
         elif slide_type == "table":
@@ -910,6 +1212,7 @@ def build_presentation_bytes(
                 sanitize_header=sanitize_header,
                 sanitize_text=sanitize_text,
                 coerce_clean_list=coerce_clean_list,
+                palette=palette,
             )
             created_slide = presentation.slides[-1]
         elif slide_type == "image_with_text":
@@ -936,6 +1239,7 @@ def build_presentation_bytes(
                         sanitize_header=sanitize_header,
                         coerce_clean_list=coerce_clean_list,
                         max_bullets=max_bullets_per_slide,
+                        palette=palette,
                     )
                     created_slide = presentation.slides[-1]
                 else:
@@ -958,6 +1262,7 @@ def build_presentation_bytes(
                 sanitize_text=sanitize_text,
                 parse_numeric=parse_numeric,
                 coerce_clean_list=coerce_clean_list,
+                palette=palette,
             )
             created_slide = presentation.slides[-1]
         elif slide_type == "smartart":
@@ -972,7 +1277,7 @@ def build_presentation_bytes(
             )
             created_slide = presentation.slides[-1]
         elif slide_type == "closing":
-            _add_closing_slide(presentation, header or "Thank you for your time.", sanitize_header=sanitize_header, template_last_layout=template_last_layout)
+            _add_closing_slide(presentation, header or "Thank you for your time.", sanitize_header=sanitize_header, template_last_layout=template_last_layout, palette=palette)
             created_slide = presentation.slides[-1]
         else:
             bullet_chunks = slide.get("_bullet_chunks")
@@ -989,6 +1294,7 @@ def build_presentation_bytes(
                         sanitize_header=sanitize_header,
                         coerce_clean_list=coerce_clean_list,
                         max_bullets=chunk_max_bullets,
+                        palette=palette,
                     )
                     created_slide = presentation.slides[-1]
                     chunk_has_inferred = any(str(x).strip().startswith("* ") for x in chunk)
@@ -1005,6 +1311,7 @@ def build_presentation_bytes(
                     sanitize_header=sanitize_header,
                     coerce_clean_list=coerce_clean_list,
                     max_bullets=max_bullets_per_slide,
+                    palette=palette,
                 )
                 created_slide = presentation.slides[-1]
 
@@ -1015,6 +1322,13 @@ def build_presentation_bytes(
             and not footnote_added_for_payload
         ):
             _add_inferred_footnote(created_slide, presentation)
+
+        slide_notes = str(slide.get("speaker_notes") or "").strip()
+        if created_slide is not None and slide_notes:
+            _add_speaker_notes(created_slide, slide_notes)
+
+        if created_slide is not None and slide_type != "partition":
+            _add_slide_number(created_slide, presentation, total_slides + 1)
 
         if added:
             total_slides += slides_added_this_payload
@@ -1027,8 +1341,17 @@ def build_presentation_bytes(
             sanitize_header=sanitize_header,
             coerce_clean_list=coerce_clean_list,
             max_bullets=max_bullets_per_slide,
+            palette=palette,
         )
         total_slides += 1
+
+    try:
+        from .validation import validate_deck
+        issues = validate_deck(presentation)
+        if issues:
+            logger.info("ppt_validation_issues: count=%s issues=%s", len(issues), issues[:10])
+    except Exception:
+        pass
 
     buffer = BytesIO()
     presentation.save(buffer)

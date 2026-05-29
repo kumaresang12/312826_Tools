@@ -1,6 +1,6 @@
 tool: tools.rfp.generateSummary
 version: '1.0.0'
-description: 'Generate a proposal PPTX from chat history, agent outputs, and MinIO document URLs. Three inputs; LLM creates structured summaries and a 14-slide corporate proposal deck. Supported docs: doc/docx, xls/xlsx, pdf, text, csv, md.'
+description: 'Generate a PPTX or DOCX from chat history, agent outputs, document URLs, uploads, and images. Uses standard LLM models via LiteLLM for structured blueprint generation and local python-pptx/python-docx for rendering. Supported docs: doc/docx, xls/xlsx, pdf, text, csv, md.'
 input_schema:
   type: object
   additionalProperties: false
@@ -28,7 +28,7 @@ input_schema:
       description: 'Optional hub run ID.'
       default: null
     params:
-      description: 'Provide at least one of: chat_history, agent_outputs, document_urls.'
+      description: 'Provide at least one of: chat_history, agent_outputs, document_urls, document_uploads, image_inputs.'
       allOf:
         - type: object
           additionalProperties: false
@@ -55,13 +55,71 @@ input_schema:
               items:
                 type: string
                 minLength: 1
+            document_uploads:
+              type: array
+              description: 'Uploaded documents as base64.'
+              items:
+                type: object
+                additionalProperties: false
+                required: ['filename', 'content_base64']
+                properties:
+                  filename:
+                    type: string
+                    minLength: 1
+                  content_base64:
+                    type: string
+                    minLength: 1
+                  content_type:
+                    type: string
+                  source_label:
+                    type: string
+            image_inputs:
+              type: array
+              description: 'Image inputs by URL or base64.'
+              items:
+                type: object
+                additionalProperties: false
+                properties:
+                  url:
+                    type: string
+                  content_base64:
+                    type: string
+                  content_type:
+                    type: string
+                  filename:
+                    type: string
+                anyOf:
+                  - required: ['url']
+                  - required: ['content_base64']
+            skills:
+              type: string
+              description: "Output format: 'pptx' for PowerPoint (default) or 'docx' for Word document."
+              enum: ['pptx', 'docx']
+              default: 'pptx'
             filename:
               type: string
-              description: 'Output PPTX filename.'
+              description: 'Output filename. Extension will be adjusted to match the selected skill.'
               default: 'proposal_summary.pptx'
             template_path:
               type: string
-              description: 'Optional explicit template path (.pptx/.potx). If omitted, default template discovery is used.'
+              description: 'Optional explicit template path (.pptx/.potx for PPTX, .docx for DOCX). If omitted, default template discovery is used.'
+            template_url:
+              type: string
+              description: 'Optional template URL or MinIO path.'
+            template_upload:
+              type: object
+              description: 'Optional template upload as base64.'
+              additionalProperties: false
+              required: ['filename', 'content_base64']
+              properties:
+                filename:
+                  type: string
+                  minLength: 1
+                content_base64:
+                  type: string
+                  minLength: 1
+                content_type:
+                  type: string
             tenant_id:
               type: string
               description: 'Optional tenant override used in tool logic.'
@@ -75,6 +133,9 @@ input_schema:
             fallback_model:
               type: string
               description: 'Optional fallback text model if multimodal extraction/synthesis fails.'
+            model:
+              type: string
+              description: 'Optional model override (takes precedence over env LLM_MODEL). Used for all LLM calls.'
             temperature:
               type: number
               minimum: 0
@@ -84,13 +145,15 @@ input_schema:
             max_tokens:
               type: integer
               minimum: 512
-              maximum: 32000
-              description: 'Max LLM output tokens for summary/blueprint calls. Max LLM output tokens for summary/blueprint calls.'
+              maximum: 128000
+              description: 'Max LLM output tokens for summary/blueprint calls.'
               default: 2500
         - anyOf:
             - required: ['chat_history']
             - required: ['agent_outputs']
             - required: ['document_urls']
+            - required: ['document_uploads']
+            - required: ['image_inputs']
 examples:
   - tenant_id: 'acme'
     region: 'us-east-1'
@@ -111,5 +174,5 @@ examples:
             values: [10, 13, 12]
       document_urls:
         - 'https://minio.local/presigned/object1'
+      skills: 'pptx'
       filename: 'acme_generate_proposal_ppt.pptx'
-      # synthesis_model / extract_model / fallback_model: omit to use LLM_MODEL from env (e.g. groq/llama-3.3-70b-versatile)
