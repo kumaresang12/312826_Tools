@@ -62,6 +62,7 @@ class LLMUsageEventContext:
     source_event_id: str | None = None
     idempotency_key: str | None = None
     user_id: str | None = None
+    jwt_token: str | None = None
     metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
@@ -86,6 +87,12 @@ def build_llm_usage_event_context(
     metadata: Mapping[str, Any] | None = None,
 ) -> LLMUsageEventContext:
     auth_claims = getattr(execution_context, "auth_claims", None) or {}
+    jwt_token = (
+        auth_claims.get("token")
+        or auth_claims.get("access_token")
+        or auth_claims.get("jwt")
+        or None
+    )
     return LLMUsageEventContext(
         tenant_id=_coerce_non_empty_str(getattr(execution_context, "tenant_id", None)),
         module_name=module_name,
@@ -97,6 +104,7 @@ def build_llm_usage_event_context(
         source_event_id=source_event_id or _coerce_non_empty_str(getattr(execution_context, "idempotency_key", None)),
         idempotency_key=_coerce_non_empty_str(getattr(execution_context, "idempotency_key", None)),
         user_id=_extract_user_id(auth_claims),
+        jwt_token=jwt_token,
         metadata=MappingProxyType(dict(metadata or {})),
     )
 
@@ -223,10 +231,13 @@ async def emit_llm_usage_event(
     cost_usd: Any,
     cost_status: str,
     error_type: str | None = None,
+    jwt_token: str | None = None,
     metadata: Mapping[str, Any] | None = None,
 ) -> None:
     if context is None:
         return
+
+    jwt_token = jwt_token or (context.jwt_token if context else None)
 
     merged_metadata = dict(context.metadata)
     if metadata:
@@ -287,6 +298,7 @@ async def emit_llm_usage_event(
                 latency_ms=max(0, latency_ms),
                 token_count=total_tokens if total_tokens is not None and total_tokens >= 0 else None,
                 source=context.module_name,
+                jwt_token=jwt_token,
             ),
             payload=json.loads(json.dumps(payload, default=str)),
             key=context.run_id or context.trace_id or context.tenant_id,

@@ -184,6 +184,7 @@ async def async_chat_completion(
                 cost_usd="NA",
                 cost_status="not_available",
                 error_type=type(exc).__name__,
+                jwt_token=observability_context.jwt_token if observability_context else None,
             )
             raise
 
@@ -208,6 +209,7 @@ async def async_chat_completion(
                 cost_usd="NA",
                 cost_status="not_available",
                 error_type=type(exc).__name__,
+                jwt_token=observability_context.jwt_token if observability_context else None,
             )
             raise
 
@@ -224,6 +226,7 @@ async def async_chat_completion(
             cost_usd=usage_details["cost_usd"],
             cost_status=usage_details["cost_status"],
             metadata={"team_id": team_id or None},
+            jwt_token=observability_context.jwt_token if observability_context else None,
         )
         return _CompletionResponse.from_json(
             response_data,

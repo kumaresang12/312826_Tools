@@ -172,6 +172,7 @@ class ArtifactService:
         request: CreateArtifactRequest,
         tenant_id: str,
         region: str,
+        jwt_token: str | None = None,
         response: Response | None = None,
     ) -> ArtifactResponse:
         """Create a new artifact and its initial 1.0.0 version."""
@@ -388,6 +389,7 @@ class ArtifactService:
                             region=region,
                             tool_id=request.metadata.created_by_tool,
                             actor_type="system",
+                            jwt_token=jwt_token,
                         ),
                         payload={
                             "artifact_id": artifact.artifact_id,
@@ -417,6 +419,7 @@ class ArtifactService:
         request: CreateVersionRequest,
         tenant_id: str,
         region: str,
+        jwt_token: str | None = None,
     ) -> ArtifactResponse:
         """Create a new immutable version for an existing artifact."""
         artifact_id = canonicalize_artifact_id(artifact_id)
@@ -589,6 +592,7 @@ class ArtifactService:
                             region=region,
                             tool_id=artifact_row.created_by_tool,
                             actor_type="system",
+                            jwt_token=jwt_token,
                         ),
                         payload={
                             "artifact_id": artifact_id,
@@ -820,6 +824,7 @@ class ArtifactService:
         artifact_id: str,
         tenant_id: str,
         request: SoftDeleteArtifactRequest,
+        jwt_token: str | None = None,
     ) -> ArtifactResponse:
         """Soft delete an artifact by marking it as deleted."""
         artifact_id = canonicalize_artifact_id(artifact_id)
@@ -867,6 +872,7 @@ class ArtifactService:
                         tenant_id=tenant_id,
                         tool_id=artifact.created_by_tool,
                         actor_type="system",
+                        jwt_token=jwt_token,
                     ),
                     payload={
                         "artifact_id": artifact_id,

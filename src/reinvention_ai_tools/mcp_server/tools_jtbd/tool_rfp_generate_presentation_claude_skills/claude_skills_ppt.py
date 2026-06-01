@@ -524,6 +524,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
                     "fallback_tool": "tools.rfp.generateSummary",
                     "original_tool": self.NAMESPACE,
                 },
+                jwt_token=llm_observability_context.jwt_token if llm_observability_context else None,
             )
 
             # Instantiate and run the generateSummary fallback tool
