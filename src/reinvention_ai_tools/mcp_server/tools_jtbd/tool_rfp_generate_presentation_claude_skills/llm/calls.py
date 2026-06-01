@@ -298,7 +298,6 @@ async def extract_context_with_llm(
             cost_usd="NA",
             cost_status="not_available",
             error_type=type(exc).__name__,
-            jwt_token=call_context.jwt_token if call_context else None,
         )
         logger.error(
             "context_extraction_llm_stream_error",
@@ -323,7 +322,6 @@ async def extract_context_with_llm(
         total_tokens=usage_data.get("total_tokens"),
         cost_usd="NA",
         cost_status="not_available",
-        jwt_token=call_context.jwt_token if call_context else None,
     )
 
     logger.info(
@@ -424,7 +422,6 @@ async def generate_file_with_skills(
                 cost_status="not_available",
                 error_type=type(exc).__name__,
                 metadata={"client": client_label},
-                jwt_token=call_context.jwt_token if call_context else None,
             )
             raise
 
@@ -445,7 +442,6 @@ async def generate_file_with_skills(
                 "client": client_label,
                 "stop_reason": getattr(response_local, "stop_reason", None),
             },
-            jwt_token=call_context.jwt_token if call_context else None,
         )
         return response_local
 

@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any, Mapping
 
+from reinvention_ai_tools.mcp_server.services.auth import get_auth_token
+
 logger = logging.getLogger(__name__)
 
 
@@ -88,9 +90,7 @@ def build_llm_usage_event_context(
 ) -> LLMUsageEventContext:
     auth_claims = getattr(execution_context, "auth_claims", None) or {}
     jwt_token = (
-        auth_claims.get("token")
-        or auth_claims.get("access_token")
-        or auth_claims.get("jwt")
+        get_auth_token()
         or None
     )
     return LLMUsageEventContext(
