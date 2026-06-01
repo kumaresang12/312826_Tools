@@ -4,7 +4,6 @@ import logging
 from typing import Any
 
 from pptx import Presentation
-from pptx.util import Inches, Pt
 
 logger = logging.getLogger(__name__)
 

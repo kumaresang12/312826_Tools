@@ -219,7 +219,7 @@ def _apply_shadow(shape, *, blur_pt: int = 6, offset_pt: int = 3, opacity: float
 
         blur_emu = int(Emu(Pt(blur_pt)))
         dist_emu = int(Emu(Pt(offset_pt)))
-        alpha_val = int((1.0 - opacity) * 100000)
+        alpha_val = int(opacity * 100000)
 
         effect_xml = (
             f'<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'

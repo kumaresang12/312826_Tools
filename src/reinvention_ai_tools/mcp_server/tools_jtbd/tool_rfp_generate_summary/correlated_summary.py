@@ -2308,6 +2308,9 @@ class CorrelatedSummaryTool(ToolBase):
             try:
                 raw_bytes = _b64.b64decode(content_b64)
                 raw_text = raw_bytes.decode("utf-8", errors="replace")
+                # Detect binary content: high ratio of replacement chars means non-text file
+                if raw_text.count("\ufffd") > len(raw_text) * 0.05:
+                    raw_text = f"[Binary upload: {upload_filename}]"
             except Exception:
                 raw_text = f"[Binary upload: {upload_filename}]"
             evidence_items.append({
@@ -2660,7 +2663,7 @@ class CorrelatedSummaryTool(ToolBase):
             max_charts=6,
         )
 
-        resolved_template_path = resolve_template_path(params.get("template_path"))
+        resolved_template_path = None if is_docx else resolve_template_path(params.get("template_path"))
         palette_id = synthesis.get("palette_id") if isinstance(synthesis, dict) else None
 
         if is_docx:

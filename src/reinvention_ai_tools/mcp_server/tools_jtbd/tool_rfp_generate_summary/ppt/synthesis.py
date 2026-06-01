@@ -779,8 +779,7 @@ def proposal_blueprint_to_synthesis(
             "slide_id": "S02",
             "speaker_notes": "",
         }
-        insert_idx = 1 if len(ppt_payload) >= 1 else 0
-        ppt_payload.insert(insert_idx, toc_slide)
+        ppt_payload.insert(0, toc_slide)
 
     correlated_summary = {"context": [deck_title], "current_state": [], "gaps": [], "recommendations": [], "roadmap": [], "risks": [], "metrics": []}
     return {

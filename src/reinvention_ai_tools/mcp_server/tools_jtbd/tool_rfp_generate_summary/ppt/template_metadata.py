@@ -76,7 +76,7 @@ def _extract_theme_colors(presentation: Presentation) -> dict[str, str]:
                         if sys_clr is not None:
                             colors[color_map[tag]] = sys_clr.get("lastClr", "")
     except Exception as exc:
-        logger.debug("theme_color_extraction_failed", error=str(exc))
+        logger.debug("theme_color_extraction_failed error=%s", str(exc))
 
     return colors
 
@@ -95,7 +95,7 @@ def _extract_fonts(presentation: Presentation) -> dict[str, str]:
             if minor is not None:
                 fonts["body"] = minor.get("typeface", "")
     except Exception as exc:
-        logger.debug("font_extraction_failed", error=str(exc))
+        logger.debug("font_extraction_failed error=%s", str(exc))
     return fonts
 
 
@@ -269,9 +269,9 @@ def get_or_extract_metadata(template_path: str) -> dict[str, Any] | None:
             # Validate hash matches
             current_hash = _file_hash(template_path)
             if cached.get("file_hash") == current_hash:
-                logger.debug("template_metadata_cache_hit", path=meta_path)
+                logger.debug("template_metadata_cache_hit path=%s", meta_path)
                 return cached
-            logger.info("template_metadata_cache_stale", path=meta_path)
+            logger.info("template_metadata_cache_stale path=%s", meta_path)
         except Exception:
             pass
 
@@ -279,15 +279,15 @@ def get_or_extract_metadata(template_path: str) -> dict[str, Any] | None:
     try:
         metadata = extract_template_metadata(template_path)
     except Exception as exc:
-        logger.warning("template_metadata_extraction_failed", error=str(exc), path=template_path)
+        logger.warning("template_metadata_extraction_failed error=%s path=%s", str(exc), template_path)
         return None
 
     # Save to cache
     try:
         with open(meta_path, "w", encoding="utf-8") as f:
             json.dump(metadata, f, indent=2, ensure_ascii=False)
-        logger.info("template_metadata_cached", path=meta_path)
+        logger.info("template_metadata_cached path=%s", meta_path)
     except Exception as exc:
-        logger.debug("template_metadata_save_failed", error=str(exc))
+        logger.debug("template_metadata_save_failed error=%s", str(exc))
 
     return metadata

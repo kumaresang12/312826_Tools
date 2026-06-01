@@ -416,14 +416,16 @@ CONTENT RULES (DOCUMENT-SPECIFIC)
 PALETTE & FORMATTING
 ----------------------------------------------------------------
 
-Select a palette_id for consistent table/heading colors:
-  classic_blue, teal_coral, bold_red, warm_blush, burgundy_luxury,
-  deep_purple_emerald, cream_forest, pink_purple, lime_plum, black_gold,
-  sage_terracotta, charcoal_red, vibrant_orange, forest_green,
-  retro_rainbow, vintage_earthy, coastal_rose, orange_turquoise,
-  accenture_default
+Select a palette_id for consistent table/heading colors.
+STRONGLY PREFER Accenture palettes — they are professionally designed and tested:
+  accenture_default (RECOMMENDED), accenture_bold, accenture_executive,
+  accenture_soft, accenture_navy
 
-Default for corporate: accenture_default
+Only use these alternatives if the content clearly demands a different tone:
+  purple_slate, deep_violet, royal_purple, midnight_purple,
+  indigo_plum, burgundy_luxury, classic_navy, warm_blush
+
+Default: accenture_default (use unless there is a compelling reason not to)
 
 ----------------------------------------------------------------
 JSON OUTPUT SCHEMA (DOCUMENT-SPECIFIC — NOT SLIDES)
