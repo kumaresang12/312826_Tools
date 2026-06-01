@@ -249,12 +249,6 @@ class KafkaEventService:
     ) -> None:
         """Enrich context from JWT (if present), sanitise, build envelope, and publish."""
         logger.debug("emit: jwt_token %s for event_type=%s", "present" if context.jwt_token else "not present", event_type)
-        logger.info(
-            "PRODUCE-TRACE pre-sanitise | event_type=%s | otel_current_trace_id=%s | incoming_context_trace_id=%s",
-            event_type,
-            _current_otel_trace_id_hex(),
-            context.trace_id or "<none>",
-        )
         safe_ctx = _sanitise_context(_enrich_from_jwt(context))
         parts     = event_type.split(".", 1)
         event_cat = parts[0]
@@ -277,26 +271,11 @@ class KafkaEventService:
             json.dumps(event_dict, default=str),
         )
 
-        _headers_for_kafka = self._build_headers(safe_ctx, str(event.event_id), event_type)
-        # PoC diagnostic: final values that go on the wire. Cross-check on the
-        # consumer side against TRACE-DEBUG (header_traceparent_trace_id should
-        # equal whatever is in traceparent here once dashes are stripped;
-        # payload_trace_id should equal final_payload_trace_id below).
-        logger.info(
-            "PRODUCE-TRACE on-wire | event_type=%s | event_id=%s | "
-            "otel_current_trace_id=%s | final_payload_trace_id=%s | "
-            "kafka_header_traceparent=%s",
-            event_type,
-            str(event.event_id),
-            _current_otel_trace_id_hex(),
-            event_dict.get("trace_id", "<none>"),
-            _headers_for_kafka.get("traceparent", "<none>"),
-        )
         await self.kafka_service.publish(
             event_type=event_type,
             event=event_dict,
             key=key or safe_ctx.run_id,
-            headers=_headers_for_kafka,
+            headers=self._build_headers(safe_ctx, str(event.event_id), event_type),
         )
         logger.info("KafkaEvent published: %s | type=%s", event.event_id, event_type)
 
