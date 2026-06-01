@@ -111,46 +111,6 @@ input_schema:
                   minLength: 1
                 content_type:
                   type: string
-            theme_template_path:
-              type: string
-              description: 'Optional explicit theme template path. Use a .pptx/.potx file when skills=''pptx'', or a .docx file when skills=''docx''.'
-            theme_template_url:
-              type: string
-              description: 'Optional theme template URL or MinIO path.'
-            theme_template_upload:
-              type: object
-              description: 'Optional theme template upload as base64.'
-              additionalProperties: false
-              required: ['filename', 'content_base64']
-              properties:
-                filename:
-                  type: string
-                  minLength: 1
-                content_base64:
-                  type: string
-                  minLength: 1
-                content_type:
-                  type: string
-            content_template_path:
-              type: string
-              description: 'Optional explicit content template path. Use a .pptx/.potx file when skills=''pptx'', or a .docx file when skills=''docx''.'
-            content_template_url:
-              type: string
-              description: 'Optional content template URL or MinIO path.'
-            content_template_upload:
-              type: object
-              description: 'Optional content template upload as base64.'
-              additionalProperties: false
-              required: ['filename', 'content_base64']
-              properties:
-                filename:
-                  type: string
-                  minLength: 1
-                content_base64:
-                  type: string
-                  minLength: 1
-                content_type:
-                  type: string
             filename:
               type: string
               description: 'Output filename. Extension will be adjusted to match the selected skill.'

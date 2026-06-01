@@ -15,6 +15,7 @@ from starlette.responses import Response
 from .registry.tool import Tool, validate_tool_id
 from .registry.tool_registry import get_registry, register_tools
 from .tools import ExecutionContext, ToolBase, ToolResult
+from .tools_jtbd.tool_rfp_generate_presentation_claude_skills import create_claude_skills_presentation_tool
 from .services.idempotency import IdempotencyChecker
 from .services.auth import (
     AuthenticationError,
@@ -340,6 +341,8 @@ def _register_registry_tools() -> None:
                 result_to_cache = result.model_dump()
             elif hasattr(result, "dict"):
                 result_to_cache = result.dict()
+
+            elapsed = time.monotonic() - _start
             
             await checker.cache({"result": result_to_cache, "tool_name": _tool_name})
 
@@ -379,6 +382,15 @@ def _register_registry_tools() -> None:
             meta=_build_tool_meta(tool),
         )(_idempotent_wrapper)
 
+
+def _register_missing_fallback_tools() -> None:
+    """Register tools that may not be present in the DB registry yet but should still appear in Inspector."""
+    existing_tool_names = {tool.name for tool in registry.list()}
+    fallback_tool = create_claude_skills_presentation_tool()
+    if fallback_tool.NAMESPACE in existing_tool_names:
+        return
+    register_standard_tool(fallback_tool)
+
 _mcp_tools_bound = False
 
 
@@ -389,6 +401,8 @@ def _ensure_tools_registered_and_bound() -> None:
         return
     # Populate registry (idempotent inside tool_registry module)
     register_tools()
+    # Backward-compatible fallback for the Claude Skills PPT tool until the DB registry entry exists.
+    _register_missing_fallback_tools()
     # Bind registry tools into the FastMCP app (idempotent here)
     _register_registry_tools()
     _mcp_tools_bound = True

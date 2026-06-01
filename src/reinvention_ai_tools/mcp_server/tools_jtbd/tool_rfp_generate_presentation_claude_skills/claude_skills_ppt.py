@@ -235,30 +235,6 @@ class ClaudeSkillsPresentationParams(BaseModel):
         default=None,
         description="Optional template upload as base64.",
     )
-    theme_template_path: str | None = Field(
-        default=None,
-        description="Optional explicit theme template path (.pptx/.potx).",
-    )
-    theme_template_url: str | None = Field(
-        default=None,
-        description="Optional theme template URL or MinIO path.",
-    )
-    theme_template_upload: dict[str, Any] | None = Field(
-        default=None,
-        description="Optional theme template upload as base64.",
-    )
-    content_template_path: str | None = Field(
-        default=None,
-        description="Optional explicit content template path (.pptx/.potx).",
-    )
-    content_template_url: str | None = Field(
-        default=None,
-        description="Optional content template URL or MinIO path.",
-    )
-    content_template_upload: dict[str, Any] | None = Field(
-        default=None,
-        description="Optional content template upload as base64.",
-    )
     filename: str = Field(
         default="claude_skills_presentation.pptx",
         description="Output filename. Extension will be adjusted to match the selected skill.",
@@ -403,7 +379,6 @@ class ClaudeSkillsPresentationTool(ToolBase):
 
         def add_template_candidate(
             *,
-            role: str,
             filename: str,
             content: bytes | None,
             content_type: str | None = None,
@@ -417,7 +392,6 @@ class ClaudeSkillsPresentationTool(ToolBase):
                     "content": content,
                     "content_type": content_type or cs._content_type_from_filename(normalized_name),
                     "is_template": True,
-                    "template_role": role,
                 }
             )
 
@@ -426,32 +400,9 @@ class ClaudeSkillsPresentationTool(ToolBase):
             content_b64 = str(template_upload.get("content_base64") or "")
             content = decode_base64(content_b64) if content_b64 else None
             add_template_candidate(
-                role="content",
                 filename=str(template_upload.get("filename") or ("template.docx" if is_docx else "template.pptx")),
                 content=content,
                 content_type=str(template_upload.get("content_type") or "") or None,
-            )
-
-        theme_template_upload = params.get("theme_template_upload") if isinstance(params.get("theme_template_upload"), dict) else None
-        if theme_template_upload:
-            content_b64 = str(theme_template_upload.get("content_base64") or "")
-            content = decode_base64(content_b64) if content_b64 else None
-            add_template_candidate(
-                role="theme",
-                filename=str(theme_template_upload.get("filename") or ("theme.docx" if is_docx else "theme.pptx")),
-                content=content,
-                content_type=str(theme_template_upload.get("content_type") or "") or None,
-            )
-
-        content_template_upload = params.get("content_template_upload") if isinstance(params.get("content_template_upload"), dict) else None
-        if content_template_upload:
-            content_b64 = str(content_template_upload.get("content_base64") or "")
-            content = decode_base64(content_b64) if content_b64 else None
-            add_template_candidate(
-                role="content",
-                filename=str(content_template_upload.get("filename") or ("content.docx" if is_docx else "content.pptx")),
-                content=content,
-                content_type=str(content_template_upload.get("content_type") or "") or None,
             )
 
         template_path = str(params.get("template_path") or "").strip()
@@ -460,31 +411,6 @@ class ClaudeSkillsPresentationTool(ToolBase):
             if not path.exists():
                 raise ValueError(f"Template path not found: {template_path}")
             add_template_candidate(
-                role="content",
-                filename=path.name,
-                content=path.read_bytes(),
-                content_type=cs._content_type_from_filename(_normalize_template_filename(path.name, is_docx)),
-            )
-
-        theme_template_path = str(params.get("theme_template_path") or "").strip()
-        if theme_template_path:
-            path = Path(theme_template_path)
-            if not path.exists():
-                raise ValueError(f"Theme template path not found: {theme_template_path}")
-            add_template_candidate(
-                role="theme",
-                filename=path.name,
-                content=path.read_bytes(),
-                content_type=cs._content_type_from_filename(_normalize_template_filename(path.name, is_docx)),
-            )
-
-        content_template_path = str(params.get("content_template_path") or "").strip()
-        if content_template_path:
-            path = Path(content_template_path)
-            if not path.exists():
-                raise ValueError(f"Content template path not found: {content_template_path}")
-            add_template_candidate(
-                role="content",
                 filename=path.name,
                 content=path.read_bytes(),
                 content_type=cs._content_type_from_filename(_normalize_template_filename(path.name, is_docx)),
@@ -494,27 +420,6 @@ class ClaudeSkillsPresentationTool(ToolBase):
         if template_url:
             content, tpl_name, content_type = await _fetch_url_bytes(template_url)
             add_template_candidate(
-                role="content",
-                filename=tpl_name,
-                content=content,
-                content_type=cs._content_type_from_filename(_normalize_template_filename(tpl_name, is_docx)) if not is_docx else content_type,
-            )
-
-        theme_template_url = str(params.get("theme_template_url") or "").strip()
-        if theme_template_url:
-            content, tpl_name, content_type = await _fetch_url_bytes(theme_template_url)
-            add_template_candidate(
-                role="theme",
-                filename=tpl_name,
-                content=content,
-                content_type=cs._content_type_from_filename(_normalize_template_filename(tpl_name, is_docx)) if not is_docx else content_type,
-            )
-
-        content_template_url = str(params.get("content_template_url") or "").strip()
-        if content_template_url:
-            content, tpl_name, content_type = await _fetch_url_bytes(content_template_url)
-            add_template_candidate(
-                role="content",
                 filename=tpl_name,
                 content=content,
                 content_type=cs._content_type_from_filename(_normalize_template_filename(tpl_name, is_docx)) if not is_docx else content_type,
@@ -529,7 +434,6 @@ class ClaudeSkillsPresentationTool(ToolBase):
                     template_path=str(discovered_template),
                 )
                 add_template_candidate(
-                    role="content",
                     filename=discovered_template.name,
                     content=discovered_template.read_bytes(),
                     content_type=cs._content_type_from_filename(_normalize_template_filename(discovered_template.name, is_docx)),
@@ -606,31 +510,23 @@ class ClaudeSkillsPresentationTool(ToolBase):
                 "Do NOT truncate or omit any material content from the briefing — all key facts and numbers must appear in the document.",
             ]
             if uploaded_filenames:
-                template_lines = ["Attached templates:"]
-                for index, candidate in enumerate(upload_candidates, start=1):
-                    template_lines.append(f"{index}. {candidate.get('template_role', 'content')} template: {candidate['filename']}")
-                prompt_parts.extend(template_lines)
-                prompt_parts.append("Use the theme template for overall style and the content template for structure and section flow.")
+                prompt_parts.append("Use the attached DOCX template for style and structure.")
         else:
             system_prompt = PPT_SKILLS_SYSTEM
             continuation_msg = "Please continue and finish generating the PowerPoint output file."
             prompt_parts = [
                 "Generate a PPTX from the Executive Briefing.",
-                "Use two template roles: theme for visual system, content for agenda/order/layout.",
+                "Use the attached template for visual system, agenda, order, and layout.",
                 "Use briefing facts only; do not copy content-template wording.",
-                "Replace placeholders from the placeholder-bearing template with briefing-grounded values.",
+                "Replace placeholders in the template with briefing-grounded values.",
                 "Keep section titles contiguous and non-repeating across non-consecutive slides.",
-                "Use charts only when they are decision-relevant and have sufficient numeric data; there is no minimum chart count.",
-                "If a chart area has relevant surrounding content but the chart itself has no valid data, convert that slide to a general content slide (no chart).",
+                "Use charts only when they are decision-relevant and have sufficient numeric data.",
+                "If a chart has no valid data, convert the slide to a general content slide.",
                 "Rebuild any included chart data from briefing values and distribute charts across sections when multiple charts are used.",
                 "If data is insufficient for chart/table placeholders, use concise bullets or 'No data available'.",
             ]
             if uploaded_filenames:
-                template_lines = ["Attached templates:"]
-                for index, candidate in enumerate(upload_candidates, start=1):
-                    template_lines.append(f"{index}. {candidate.get('template_role', 'content')} template: {candidate['filename']}")
-                prompt_parts.extend(template_lines)
-                prompt_parts.append("Use attached templates as guides only; generate all slide text and data from the briefing context.")
+                prompt_parts.append("Use the attached template as the guide; generate all slide text and data from the briefing context.")
 
         prompt_parts.append("Executive Briefing:\n" + extracted_context)
         generation_prompt = "\n\n".join(p for p in prompt_parts if p)
