@@ -1,6 +1,6 @@
 tool: tools.rfp.generateSummary
 version: '1.0.0'
-description: 'ToolResult output for proposal PPT generation.'
+description: 'ToolResult output for proposal PPTX/DOCX generation.'
 output_schema:
   type: object
   required:
@@ -22,7 +22,7 @@ output_schema:
       type: array
       items:
         type: string
-      description: 'References to generated artifacts, including final PPT URL/path and optional summary JSON URL/path.'
+      description: 'References to generated artifacts, including final PPTX/DOCX URL/path and optional summary JSON URL/path.'
     lineage_record_id:
       type: string
     metrics:
@@ -40,7 +40,7 @@ output_schema:
           enum: ['success', 'partial', 'failure']
         final_output_type:
           type: string
-          enum: ['pptx']
+          enum: ['pptx', 'docx']
         source_counts:
           type: object
           properties:
@@ -49,6 +49,10 @@ output_schema:
             agent_outputs:
               type: integer
             documents:
+              type: integer
+            uploads:
+              type: integer
+            images:
               type: integer
         model_policy:
           type: object
@@ -101,7 +105,6 @@ examples:
     schema_version: '1.0.0'
     artifact_refs:
       - 'https://minio.local/presigned/pptx'
-      - 'https://minio.local/presigned/summary_json'
     lineage_record_id: 'lineage_001'
     metrics:
       processing_status: 'success'
@@ -110,6 +113,8 @@ examples:
         chat_turns: 8
         agent_outputs: 3
         documents: 2
+        uploads: 0
+        images: 0
       model_policy:
         extract_model: 'groq/llama-3.3-70b-versatile'
         synthesis_model: 'groq/llama-3.3-70b-versatile'

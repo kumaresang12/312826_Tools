@@ -17,6 +17,7 @@ from .services.idempotency import IdempotencyChecker
 from .services.auth import (
     AuthenticationError,
     authenticate_request,
+    get_auth_token,
     get_auth_user,
     is_auth_enabled,
     set_auth_context,
@@ -260,7 +261,7 @@ def _register_registry_tools() -> None:
                 _run_id = getattr(_ctx, "hub_run_id", None)
                 _auth = getattr(_ctx, "auth_claims", None) or {}
                 _tenant_id = resolve_tenant_id(auth_user, getattr(_ctx, "tenant_id", None))
-            _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
+            _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or get_auth_token() or None
 
             # Propagate resolved tenant_id back into ctx so downstream
             # consumers (e.g. build_llm_usage_event_context) have the

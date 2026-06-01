@@ -11,10 +11,16 @@ import structlog
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
-from reinvention_ai_tools.mcp_server.services.llm_usage_events import build_llm_usage_event_context
+from reinvention_ai_tools.mcp_server.services.llm_usage_events import (
+    build_llm_usage_event_context,
+    emit_llm_usage_event,
+)
 from reinvention_ai_tools.mcp_server.schemas.schema_loader import load_schemas_from_folder
 from reinvention_ai_tools.mcp_server.tools.standard import ExecutionContext, ToolBase, ToolResult
 from reinvention_ai_tools.storage.minio_client import build_download_url, get_object_bytes, upload_bytes
+from reinvention_ai_tools.mcp_server.tools_jtbd.tool_rfp_generate_summary.correlated_summary import (
+    create_correlated_summary_tool,
+)
 from . import shared as cs
 from .evidence import (
     build_evidence_items,
@@ -46,6 +52,7 @@ _INPUT_SCHEMA, _OUTPUT_SCHEMA, _ERROR_SCHEMA = load_schemas_from_folder(
 
 def _make_timestamp_suffix() -> str:
     return datetime.now(timezone.utc).strftime("%d%m%Y_%H%M%S")
+
 
 
 def _strip_self_from_metrics(obj: Any) -> Any:
@@ -489,8 +496,62 @@ class ClaudeSkillsPresentationTool(ToolBase):
                 observability_context=llm_observability_context,
             )
         except Exception as exc:
-            logger.warning("file_generation_failed", error=str(exc), skill=output_skill)
-            raise
+            # ── Fallback: use generateSummary tool ────────────────────
+            fallback_reason = str(exc)
+            logger.warning(
+                "file_generation_failed_triggering_fallback",
+                error=fallback_reason,
+                skill=output_skill,
+            )
+
+            # Emit Kafka event for fallback trigger
+            await emit_llm_usage_event(
+                context=llm_observability_context,
+                provider="fallback",
+                model_name=None,
+                request_id=None,
+                status="fallback_triggered",
+                latency_ms=0,
+                input_tokens=None,
+                output_tokens=None,
+                total_tokens=None,
+                cost_usd=None,
+                cost_status="n/a",
+                error_type=type(exc).__name__,
+                metadata={
+                    "fallback_used": True,
+                    "fallback_reason": fallback_reason,
+                    "fallback_tool": "tools.rfp.generateSummary",
+                    "original_tool": self.NAMESPACE,
+                },
+            )
+
+            # Instantiate and run the generateSummary fallback tool
+            fallback_tool = create_correlated_summary_tool(
+                policy=self.policy,
+                artifacts=self.artifacts,
+                lineage=self.lineage,
+                events=self.events,
+                budgets=self.budgets,
+                redactor=self.redactor,
+                artifact_persister=self.artifact_persister,
+            )
+            fallback_result = await fallback_tool.run(ctx)
+
+            # Augment fallback result metrics with fallback path info
+            fallback_metrics = (
+                fallback_result.metrics
+                if isinstance(fallback_result.metrics, dict)
+                else {}
+            )
+            fallback_metrics["fallback_used"] = True
+            fallback_metrics["fallback_reason"] = fallback_reason
+            fallback_metrics["fallback_tool"] = "tools.rfp.generateSummary"
+            fallback_metrics["original_tool"] = self.NAMESPACE
+            fallback_metrics["original_error_type"] = type(exc).__name__
+            fallback_result.metrics = fallback_metrics
+
+            return fallback_result
 
         # ── Stage 5: Store artifact ──────────────────────────────────
         base_name = filename.rsplit(".", 1)[0] if "." in filename else filename

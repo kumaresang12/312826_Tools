@@ -5,7 +5,7 @@ Artifact API endpoints
 from reinvention_ai_tools.backend.services.exceptions import InvalidArtifactType
 from reinvention_ai_tools.backend.services.exceptions import ResidencyViolation
 from typing import Optional, List
-from fastapi import APIRouter, HTTPException, status, Query, Response
+from fastapi import APIRouter, HTTPException, Request, status, Query, Response
 
 from reinvention_ai_tools.backend.schemas.artifact_schemas import (
     CreateArtifactRequest,
@@ -46,6 +46,7 @@ router = APIRouter()
 )
 async def create_artifact(
     request: CreateArtifactRequest,
+    http_request: Request,
     response: Response,
     tenant_id: str = Query(..., description="Tenant ID"),
     region: str = "us-east-1",
@@ -54,9 +55,11 @@ async def create_artifact(
     Create a new artifact with versioning and lineage tracking.
     Supports idempotent creation via idempotency_key.
     """
+    _auth = http_request.headers.get("authorization", "").split()
+    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
     artifact_service = ArtifactService()
     try:
-        artifact = await artifact_service.create_artifact(request, tenant_id, region, response)
+        artifact = await artifact_service.create_artifact(request, tenant_id, region, jwt_token=_jwt, response=response)
         return artifact
     except ResidencyViolation as e:
         raise HTTPException(
@@ -143,10 +146,13 @@ async def search_artifacts(
 async def create_artifact_version(
     artifact_id: str,
     request: CreateVersionRequest,
+    http_request: Request,
     tenant_id: str = Query(..., description="Tenant ID"),
     region: str = "us-east-1",
 ):
     """Create a new immutable version for an existing artifact."""
+    _auth = http_request.headers.get("authorization", "").split()
+    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
     artifact_service = ArtifactService()
     canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
@@ -155,6 +161,7 @@ async def create_artifact_version(
             request=request,
             tenant_id=tenant_id,
             region=region,
+            jwt_token=_jwt,
         )
     except HTTPException:
         raise
@@ -215,6 +222,7 @@ async def export_artifact(
 async def soft_delete_artifact(
     artifact_id: str,
     request: SoftDeleteArtifactRequest,
+    http_request: Request,
     tenant_id: str = Query(..., description="Tenant ID"),
 ):
     """
@@ -222,6 +230,8 @@ async def soft_delete_artifact(
     The artifact is not physically removed but marked with deleted status,
     deletion timestamp, and reason.
     """
+    _auth = http_request.headers.get("authorization", "").split()
+    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
     artifact_service = ArtifactService()
     canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
@@ -229,6 +239,7 @@ async def soft_delete_artifact(
             artifact_id=canonical_artifact_id,
             tenant_id=tenant_id,
             request=request,
+            jwt_token=_jwt,
         )
     except HTTPException:
         raise

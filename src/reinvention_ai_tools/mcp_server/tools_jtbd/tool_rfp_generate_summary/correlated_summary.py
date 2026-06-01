@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64 as _b64
 import json
 import logging
 import os
@@ -36,6 +37,7 @@ from reinvention_ai_tools.storage.minio_client import build_download_url, get_ob
 from reinvention_ai_tools.mcp_server.tools.standard import ExecutionContext, ToolBase, ToolResult
 from reinvention_ai_tools.mcp_server.tools_jtbd.tool_rfp_generate_summary.llm.prompts import (
     BLUEPRINT_MERGE_SYSTEM,
+    DOCX_BLUEPRINT_SYSTEM,
     PROPOSAL_DECK_BLUEPRINT_SYSTEM,
 )
 from reinvention_ai_tools.mcp_server.tools_jtbd.tool_rfp_generate_summary.llm.calls import (
@@ -71,7 +73,6 @@ _BLUEPRINT_PRESENTATION_ERROR_LOG = "blueprint_presentation_llm_errors.log"
 _LITELLM_DEBUG_LOG = "litellm_debug.log"
 _FINAL_LLM_CALL_LOG = "final_llm_call.log"
 _MCP_TOOL_RESPONSE_DEBUG_LOG = "mcp_tool_response_debug.log"
-_litellm_file_handler: logging.FileHandler | None = None
 
 # Required keys in metrics per tools.rfp.generateSummary output schema (for debug logging)
 _METRICS_REQUIRED_KEYS = ("processing_status", "final_output_type", "source_counts", "model_policy", "coverage_report")
@@ -264,7 +265,7 @@ def _ensure_metrics_required_keys(
         metrics_payload["coverage_report"] = {}
     if metrics_payload.get("processing_status") not in ("success", "partial", "failure"):
         metrics_payload.setdefault("processing_status", "success")
-    if metrics_payload.get("final_output_type") != "pptx":
+    if metrics_payload.get("final_output_type") not in ("pptx", "docx"):
         metrics_payload.setdefault("final_output_type", "pptx")
 
 
@@ -1275,34 +1276,63 @@ def _cluster_claims(claims: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "coverage": len(items),
                 "confidence": round(avg_conf, 3),
                 "claims": items,
-                "relations": _detect_relations(items),
             }
         )
     clusters.sort(key=lambda c: (c["coverage"], c["confidence"]), reverse=True)
     return clusters
 
 
-def _detect_relations(claims: list[dict[str, Any]]) -> list[dict[str, str]]:
-    relations: list[dict[str, str]] = []
-    for i in range(len(claims)):
-        for j in range(i + 1, len(claims)):
-            a = str(claims[i].get("claim", "")).lower()
-            b = str(claims[j].get("claim", "")).lower()
-            relation = "extends"
-            if a == b:
-                relation = "duplicates"
-            elif ("not " in a and "not " not in b) or ("not " in b and "not " not in a):
-                relation = "contradicts"
-            elif any(tok in b for tok in a.split()[:3]) or any(tok in a for tok in b.split()[:3]):
-                relation = "supports"
-            relations.append(
-                {
-                    "from": str(claims[i].get("evidence_ref", "")),
-                    "to": str(claims[j].get("evidence_ref", "")),
-                    "type": relation,
-                }
-            )
-    return relations[:50]
+def _docx_blueprint_to_synthesis(blueprint: dict[str, Any]) -> dict[str, Any]:
+    """Convert a DOCX-native blueprint (with 'sections') to a synthesis dict.
+
+    Unlike the PPT path that converts to ppt_payload, this keeps sections in a
+    document-native format (doc_sections) that the DOCX renderer uses directly.
+    """
+    sections = blueprint.get("sections") or []
+    deck_title = str(blueprint.get("deck_title") or "Proposal Document").strip() or "Proposal Document"
+    doc_sections: list[dict[str, Any]] = []
+
+    for sec in sections:
+        if not isinstance(sec, dict):
+            continue
+        title = str(sec.get("title") or "").strip()
+        if not title:
+            continue
+        sec_type = str(sec.get("type") or "heading").strip().lower()
+        body_text = str(sec.get("body_text") or "").strip()
+        bullets = sec.get("bullets") or []
+        if isinstance(bullets, str):
+            bullets = [ln for ln in bullets.splitlines() if ln.strip()]
+        elif not isinstance(bullets, list):
+            bullets = []
+        bullets = [str(b).strip() for b in bullets if str(b or "").strip()]
+
+        entry: dict[str, Any] = {
+            "title": title,
+            "type": sec_type,
+            "body_text": body_text,
+            "bullets": bullets,
+        }
+        # Copy optional structured data
+        if sec.get("columns") and isinstance(sec["columns"], list):
+            entry["columns"] = sec["columns"]
+        if sec.get("table") and isinstance(sec["table"], dict):
+            entry["table"] = sec["table"]
+        if sec.get("chart") and isinstance(sec["chart"], dict):
+            entry["chart"] = sec["chart"]
+
+        doc_sections.append(entry)
+
+    return {
+        "correlated_summary": {"context": [deck_title], "current_state": [], "gaps": [], "recommendations": [], "roadmap": [], "risks": [], "metrics": []},
+        "doc_sections": doc_sections,
+        "ppt_payload": [],
+        "coverage_report": {"used_sources": [], "missing_sources": [], "low_confidence_topics": []},
+        "evidence_index": {},
+        "deck_title": deck_title,
+        "client_name": blueprint.get("client_name"),
+        "palette_id": blueprint.get("palette_id"),
+    }
 
 
 def _fallback_synthesis(
@@ -1576,10 +1606,12 @@ async def _generate_proposal_deck_blueprint_llm(
     api_base: str = "",
     api_version: str = "",
     observability_context=None,
+    is_docx: bool = False,
 ) -> dict[str, Any] | None:
     """Wrapper: implementation moved to `tool_rfp_generate_summary.llm.calls`."""
     if not (input_text.strip() and model and api_key):
         return None
+    system_prompt = DOCX_BLUEPRINT_SYSTEM if is_docx else PROPOSAL_DECK_BLUEPRINT_SYSTEM
     try:
         return await _generate_proposal_deck_blueprint_llm_impl(
             input_text=input_text,
@@ -1589,7 +1621,7 @@ async def _generate_proposal_deck_blueprint_llm(
             max_tokens=max_tokens,
             api_base=api_base,
             api_version=api_version,
-            proposal_deck_blueprint_system=PROPOSAL_DECK_BLUEPRINT_SYSTEM,
+            proposal_deck_blueprint_system=system_prompt,
             blueprint_merge_system=BLUEPRINT_MERGE_SYSTEM,
             chunk_text_for_llm=lambda text, _max_chars, _overlap: llm_helpers.chunk_text_for_llm(
                 text, max_chars=MAX_CHARS_PER_BLUEPRINT_CHUNK, overlap=BLUEPRINT_CHUNK_OVERLAP
@@ -2018,17 +2050,41 @@ class CorrelatedSummaryParams(BaseModel):
         default=None,
         description="MinIO URLs for documents (doc/docx, xls/xlsx, pdf, text, csv, md).",
     )
+    document_uploads: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Uploaded documents as base64 [{filename, content_base64, content_type?, source_label?}].",
+    )
+    image_inputs: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Image inputs by URL or base64 [{url?, content_base64?, content_type?, filename?}].",
+    )
+    skills: str = Field(
+        default="pptx",
+        description="Output format: 'pptx' for PowerPoint or 'docx' for Word document.",
+    )
     filename: str = Field(
         default="proposal_summary.pptx",
-        description="Output PPTX filename.",
+        description="Output filename. Extension adjusted to match selected skill.",
     )
     template_path: str | None = Field(
         default=None,
-        description="Optional explicit template path (.pptx/.potx). If omitted, default template discovery is used.",
+        description="Optional explicit template path (.pptx/.potx for PPTX, .docx for DOCX).",
+    )
+    template_url: str | None = Field(
+        default=None,
+        description="Optional template URL or MinIO path.",
+    )
+    template_upload: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional template upload as base64 {filename, content_base64, content_type?}.",
     )
     tenant_id: str | None = Field(
         default=None,
         description="Optional tenant override used in tool logic.",
+    )
+    model: str | None = Field(
+        default=None,
+        description="Optional model override (takes precedence over env LLM_MODEL).",
     )
     extract_model: str | None = Field(
         default=None,
@@ -2055,7 +2111,7 @@ class CorrelatedSummaryParams(BaseModel):
 class CorrelatedSummaryExecutionContext(ExecutionContext):
     params: dict[str, Any] = Field(
         ...,
-        description="Provide at least one of: chat_history, agent_outputs, document_urls.",
+        description="Provide at least one of: chat_history, agent_outputs, document_urls, document_uploads, image_inputs.",
         json_schema_extra={
             "type": "object",
             "additionalProperties": False,
@@ -2064,13 +2120,15 @@ class CorrelatedSummaryExecutionContext(ExecutionContext):
                 {"required": ["chat_history"]},
                 {"required": ["agent_outputs"]},
                 {"required": ["document_urls"]},
+                {"required": ["document_uploads"]},
+                {"required": ["image_inputs"]},
             ],
         },
     )
 
 
 class CorrelatedSummaryTool(ToolBase):
-    """This tool generates a Summary out of the conversation history and supporting documents and outputs a proposal deck in PPTX format."""
+    """Generate a proposal deck (PPTX) or document (DOCX) from conversation history, agent outputs, documents, uploads, and images using standard LLM models."""
 
     NAMESPACE: str = "tools.rfp.generateSummary"
     VERSION: str = "1.0.0"
@@ -2091,16 +2149,30 @@ class CorrelatedSummaryTool(ToolBase):
         chat_history = _normalize_chat_history(params.get("chat_history"))
         agent_outputs = _normalize_agent_outputs(params.get("agent_outputs"))
         document_urls = _coerce_document_urls(params.get("document_urls"))
+        document_uploads = params.get("document_uploads") or []
+        if not isinstance(document_uploads, list):
+            document_uploads = []
+        image_inputs = params.get("image_inputs") or []
+        if not isinstance(image_inputs, list):
+            image_inputs = []
 
-        if not (chat_history or agent_outputs or document_urls):
+        if not (chat_history or agent_outputs or document_urls or document_uploads or image_inputs):
             raise ValueError(
-                "At least one input is required: chat_history, agent_outputs, or document_urls."
+                "At least one input is required: chat_history, agent_outputs, document_urls, document_uploads, or image_inputs."
             )
+
+        output_skill = str(params.get("skills") or "pptx").strip().lower()
+        if output_skill not in ("pptx", "docx"):
+            raise ValueError(f"Unsupported skill '{output_skill}'. Must be 'pptx' or 'docx'.")
+        is_docx = output_skill == "docx"
+
+        if params.get("model"):
+            os.environ.setdefault("LLM_MODEL", str(params["model"]).strip())
 
         policy = _resolve_model_policy(params)
         api_key = llm_helpers.llm_api_key()
-        llm_helpers.ensure_azure_env(api_key)  # set AZURE_* when LLM_API_BASE is set
-        llm_helpers.ensure_groq_api_key(api_key)  # LiteLLM looks for GROQ_API_KEY for groq/ models
+        llm_helpers.ensure_azure_env(api_key)
+        llm_helpers.ensure_groq_api_key(api_key)
         api_base = llm_helpers.llm_api_base()
         api_version = llm_helpers.llm_api_version()
         temperature_param = float(params.get("temperature", llm_helpers.llm_temperature_default()))
@@ -2119,21 +2191,27 @@ class CorrelatedSummaryTool(ToolBase):
             tool_id=self.NAMESPACE,
             metadata={"tool_namespace": self.NAMESPACE},
         )
-        # Keep default aligned with declarative MCP input schema:
-        # `mcp_server/schemas/tools.rfp.generateSummary.input.yaml`
-        filename = str(params.get("filename") or "proposal_summary.pptx").strip()
-        if not filename.lower().endswith(".pptx"):
-            filename = f"{filename}.pptx"
+
+        file_ext = "docx" if is_docx else "pptx"
+        default_filename = f"proposal_summary.{file_ext}"
+        filename = str(params.get("filename") or default_filename).strip()
+        if not filename.lower().endswith(f".{file_ext}"):
+            base = filename.rsplit(".", 1)[0] if "." in filename else filename
+            filename = f"{base}.{file_ext}"
 
         source_presence = {
             "chat_history": bool(chat_history),
             "agent_outputs": bool(agent_outputs),
             "document_urls": bool(document_urls),
+            "document_uploads": bool(document_uploads),
+            "image_inputs": bool(image_inputs),
         }
         source_counts = {
             "chat_turns": len(chat_history),
             "agent_outputs": len(agent_outputs),
             "documents": len(document_urls),
+            "uploads": len(document_uploads),
+            "images": len(image_inputs),
         }
 
         ts_suffix = _make_timestamp_suffix()
@@ -2219,6 +2297,59 @@ class CorrelatedSummaryTool(ToolBase):
                         "citations": [{"document_url": url, "error": str(exc)}],
                     }
                 )
+
+        for idx, upload in enumerate(document_uploads):
+            if not isinstance(upload, dict):
+                continue
+            upload_filename = str(upload.get("filename") or f"upload_{idx}").strip()
+            content_b64 = str(upload.get("content_base64") or "").strip()
+            if not content_b64:
+                continue
+            try:
+                raw_bytes = _b64.b64decode(content_b64)
+                raw_text = raw_bytes.decode("utf-8", errors="replace")
+                # Detect binary content: high ratio of replacement chars means non-text file
+                if raw_text.count("\ufffd") > len(raw_text) * 0.05:
+                    raw_text = f"[Binary upload: {upload_filename}]"
+            except Exception:
+                raw_text = f"[Binary upload: {upload_filename}]"
+            evidence_items.append({
+                "source_type": "document_upload",
+                "source_id": f"upload_{idx + 1}_{upload_filename}",
+                "modality": "document",
+                "raw_text": raw_text[:20000],
+                "structured_data": {
+                    "filename": upload_filename,
+                    "content_type": upload.get("content_type", ""),
+                    "source_label": upload.get("source_label", ""),
+                },
+                "confidence": 0.85,
+                "citations": [{"type": "document_upload", "filename": upload_filename}],
+            })
+
+        for idx, img in enumerate(image_inputs):
+            if not isinstance(img, dict):
+                continue
+            img_url = str(img.get("url") or "").strip()
+            img_b64 = str(img.get("content_base64") or "").strip()
+            img_filename = str(img.get("filename") or f"image_{idx}").strip()
+            description = f"Image input: {img_filename}"
+            if img_url:
+                description += f" (URL: {img_url})"
+            evidence_items.append({
+                "source_type": "image_input",
+                "source_id": f"image_{idx + 1}_{img_filename}",
+                "modality": "image",
+                "raw_text": description,
+                "structured_data": {
+                    "filename": img_filename,
+                    "url": img_url,
+                    "has_base64": bool(img_b64),
+                    "content_type": img.get("content_type", ""),
+                },
+                "confidence": 0.7,
+                "citations": [{"type": "image_input", "filename": img_filename}],
+            })
 
         # LLM-generated structured summaries: only for chat_history (PPT format).
         # Documents use structured extraction; agent_outputs use structured payload extraction.
@@ -2405,6 +2536,7 @@ class CorrelatedSummaryTool(ToolBase):
                     api_base=api_base,
                     api_version=api_version,
                     observability_context=llm_observability_context,
+                    is_docx=is_docx,
                 )
             except Exception as exc:
                 logger.warning("proposal_deck_blueprint_llm_failed", error=str(exc))
@@ -2432,27 +2564,32 @@ class CorrelatedSummaryTool(ToolBase):
                 debug_blueprint_upload["bucket"], debug_blueprint_upload["key"]
             ) or f"{debug_blueprint_upload.get('bucket', '')}/{debug_blueprint_upload.get('key', '')}"
 
-        # Use LLM synthesis when we have a valid blueprint with at least one slide (else NOLLM fallback)
-        slide_count = len(blueprint.get("slides") or []) if blueprint else 0
+        # Use LLM synthesis when we have a valid blueprint with at least one slide/section (else NOLLM fallback)
+        slide_count = len(blueprint.get("slides") or blueprint.get("sections") or []) if blueprint else 0
+        blueprint_llm_attempted = bool(synthesis_model and api_key)
         if blueprint and slide_count >= 1:
-            synthesis = ppt_synthesis.proposal_blueprint_to_synthesis(
-                blueprint,
-                sanitize_text=_sanitize_text,
-                sanitize_header=_sanitize_header,
-                coerce_clean_list=_coerce_clean_list,
-                parse_numeric=excel_extraction.parse_numeric,
-                normalize_synthesis_slides=lambda p: ppt_synthesis.normalize_synthesis_slides(
-                    p,
-                    sanitize_header=_sanitize_header,
+            if is_docx and isinstance(blueprint.get("sections"), list) and blueprint["sections"]:
+                # DOCX-native path: blueprint has "sections" (document-oriented)
+                synthesis = _docx_blueprint_to_synthesis(blueprint)
+            else:
+                synthesis = ppt_synthesis.proposal_blueprint_to_synthesis(
+                    blueprint,
                     sanitize_text=_sanitize_text,
+                    sanitize_header=_sanitize_header,
                     coerce_clean_list=_coerce_clean_list,
-                    looks_like_noise_line=_looks_like_noise_line,
                     parse_numeric=excel_extraction.parse_numeric,
-                    is_versus_or_difference=excel_extraction.is_versus_or_difference,
-                    max_bullets_per_slide=MAX_BULLETS_PER_SLIDE,
-                ),
-                max_bullets_per_slide_blueprint=MAX_BULLETS_PER_SLIDE_BLUEPRINT,
-            )
+                    normalize_synthesis_slides=lambda p: ppt_synthesis.normalize_synthesis_slides(
+                        p,
+                        sanitize_header=_sanitize_header,
+                        sanitize_text=_sanitize_text,
+                        coerce_clean_list=_coerce_clean_list,
+                        looks_like_noise_line=_looks_like_noise_line,
+                        parse_numeric=excel_extraction.parse_numeric,
+                        is_versus_or_difference=excel_extraction.is_versus_or_difference,
+                        max_bullets_per_slide=MAX_BULLETS_PER_SLIDE,
+                    ),
+                    max_bullets_per_slide_blueprint=MAX_BULLETS_PER_SLIDE_BLUEPRINT,
+                )
             synthesis_from_llm = True
         else:
             if blueprint is None:
@@ -2462,7 +2599,44 @@ class CorrelatedSummaryTool(ToolBase):
             synthesis = _fallback_synthesis(clusters, evidence_items, source_presence, source_counts)
             synthesis_from_llm = False
 
-        file_suffix = f"NOLLM_{ts_suffix}" if not synthesis_from_llm else ts_suffix
+        # Quality gate: if LLM synthesis is too sparse, enrich with deterministic fallback structure.
+        if synthesis_from_llm:
+            payload = synthesis.get("ppt_payload") if isinstance(synthesis, dict) else None
+            payload_count = len(payload) if isinstance(payload, list) else 0
+            if payload_count < 8:
+                logger.info(
+                    "proposal_deck_sparse_llm_payload_enriching_with_fallback",
+                    payload_count=payload_count,
+                )
+                fallback_synthesis = _fallback_synthesis(clusters, evidence_items, source_presence, source_counts)
+                base_payload = payload if isinstance(payload, list) else []
+                fb_payload = (
+                    fallback_synthesis.get("ppt_payload")
+                    if isinstance(fallback_synthesis, dict) and isinstance(fallback_synthesis.get("ppt_payload"), list)
+                    else []
+                )
+                seen_headers = {
+                    str(s.get("header", "")).strip().lower()
+                    for s in base_payload
+                    if isinstance(s, dict) and str(s.get("header", "")).strip()
+                }
+                enriched = list(base_payload)
+                for slide_obj in fb_payload:
+                    if not isinstance(slide_obj, dict):
+                        continue
+                    h = str(slide_obj.get("header", "")).strip().lower()
+                    if h and h in seen_headers:
+                        continue
+                    if h:
+                        seen_headers.add(h)
+                    enriched.append(slide_obj)
+                    if len(enriched) >= 12:
+                        break
+                synthesis["ppt_payload"] = enriched
+
+        # Name output as NOLLM only when LLM was not attempted at all.
+        # If LLM was invoked but blueprint parsing/normalization fell back, keep standard suffix.
+        file_suffix = f"NOLLM_{ts_suffix}" if (not synthesis_from_llm and not blueprint_llm_attempted) else ts_suffix
 
         # Always inject chart slides from Excel/documents into the final deck
         ppt_synthesis.inject_excel_charts_into_synthesis(
@@ -2489,33 +2663,51 @@ class CorrelatedSummaryTool(ToolBase):
             max_charts=6,
         )
 
-        resolved_template_path = resolve_template_path(params.get("template_path"))
-        ppt_bytes, total_slides, deck_title = build_presentation_bytes(
-            synthesis,
-            template_path=resolved_template_path,
-            sanitize_text=lambda v, max_len: _sanitize_text(v, max_len=max_len),
-            sanitize_header=_sanitize_header,
-            coerce_clean_list=lambda v, max_items, max_len: _coerce_clean_list(v, max_items=max_items, max_len=max_len),
-            parse_numeric=excel_extraction.parse_numeric,
-            max_bullets_per_slide=MAX_BULLETS_PER_SLIDE,
-            max_bullets_per_slide_blueprint=MAX_BULLETS_PER_SLIDE_BLUEPRINT,
-            show_inferred_in_slide_deck=show_inferred_in_slide_deck,
-        )
+        resolved_template_path = None if is_docx else resolve_template_path(params.get("template_path"))
+        palette_id = synthesis.get("palette_id") if isinstance(synthesis, dict) else None
 
-        # -- Append DDMMYYYY_HHMM to the PPTX filename --------------------
+        if is_docx:
+            from reinvention_ai_tools.mcp_server.tools_jtbd.tool_rfp_generate_summary.docx.render import (
+                build_document_bytes,
+            )
+            output_bytes, section_count, deck_title = build_document_bytes(
+                synthesis,
+                template_path=resolved_template_path,
+                sanitize_text=lambda v, max_len: _sanitize_text(v, max_len=max_len),
+                sanitize_header=_sanitize_header,
+                coerce_clean_list=lambda v, max_items, max_len: _coerce_clean_list(v, max_items=max_items, max_len=max_len),
+                palette_id=palette_id,
+            )
+            total_slides = section_count
+            content_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        else:
+            output_bytes, total_slides, deck_title = build_presentation_bytes(
+                synthesis,
+                template_path=resolved_template_path,
+                sanitize_text=lambda v, max_len: _sanitize_text(v, max_len=max_len),
+                sanitize_header=_sanitize_header,
+                coerce_clean_list=lambda v, max_items, max_len: _coerce_clean_list(v, max_items=max_items, max_len=max_len),
+                parse_numeric=excel_extraction.parse_numeric,
+                max_bullets_per_slide=MAX_BULLETS_PER_SLIDE,
+                max_bullets_per_slide_blueprint=MAX_BULLETS_PER_SLIDE_BLUEPRINT,
+                show_inferred_in_slide_deck=show_inferred_in_slide_deck,
+                palette_id=palette_id,
+            )
+            content_type = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
         base_name = filename.rsplit(".", 1)[0] if "." in filename else filename
-        pptx_filename = f"{base_name}_{file_suffix}.pptx"
+        output_filename = f"{base_name}_{file_suffix}.{file_ext}"
 
         artifact_prefix = path_prefix
         ppt_upload = upload_bytes(
-            content=ppt_bytes,
-            filename=pptx_filename,
+            content=output_bytes,
+            filename=output_filename,
             prefix=artifact_prefix,
             bucket=os.getenv("MINIO_BUCKET"),
-            content_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            content_type=content_type,
         )
         if not ppt_upload.get("stored"):
-            raise RuntimeError(ppt_upload.get("error") or "Failed to upload PPTX artifact")
+            raise RuntimeError(ppt_upload.get("error") or f"Failed to upload {file_ext.upper()} artifact")
         ppt_output_path = f"{ppt_upload['bucket']}/{ppt_upload['key']}"
         ppt_ref = build_download_url(ppt_upload["bucket"], ppt_upload["key"]) or ppt_output_path
 
@@ -2582,8 +2774,8 @@ class CorrelatedSummaryTool(ToolBase):
         metrics = {
             "location": "minio",
             "processing_status": "success",
-            "final_output_type": "pptx",
-            "filename": pptx_filename,
+            "final_output_type": file_ext,
+            "filename": output_filename,
             "slides_created": total_slides,
             "title": deck_title,
             "output_path": ppt_output_path,

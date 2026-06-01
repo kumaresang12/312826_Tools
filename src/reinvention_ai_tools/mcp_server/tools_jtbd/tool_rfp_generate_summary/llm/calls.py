@@ -516,7 +516,7 @@ async def generate_proposal_deck_blueprint_llm(
     if not content:
         return None
     content = normalize_blueprint_llm_content(content, 50000)
-    if content.startswith('"') and ("deck_title" in content[:80] or '"slides"' in content[:80]):
+    if content.startswith('"') and ("deck_title" in content[:80] or '"slides"' in content[:80] or '"sections"' in content[:80]):
         content = "{" + content
     json_str = extract_first_json_object(content)
     current: dict[str, Any] | None = None
@@ -524,9 +524,14 @@ async def generate_proposal_deck_blueprint_llm(
         try:
             parsed = json.loads(json_str)
             if isinstance(parsed, dict):
+                # Support both PPT ("slides") and DOCX ("sections") schemas
                 slides = parsed.get("slides") or parsed.get("Slides")
+                sections = parsed.get("sections") or parsed.get("Sections")
                 if isinstance(slides, list) and len(slides) >= 1:
                     parsed["slides"] = slides
+                    current = parsed
+                elif isinstance(sections, list) and len(sections) >= 1:
+                    parsed["sections"] = sections
                     current = parsed
         except json.JSONDecodeError:
             pass
@@ -534,9 +539,13 @@ async def generate_proposal_deck_blueprint_llm(
         array_str = extract_first_json_array(content)
         if array_str:
             try:
-                slides_list = json.loads(array_str)
-                if isinstance(slides_list, list) and len(slides_list) >= 1:
-                    current = {"deck_title": "Proposal Deck", "slides": slides_list}
+                items_list = json.loads(array_str)
+                if isinstance(items_list, list) and len(items_list) >= 1:
+                    # Detect if items are sections (have body_text) or slides
+                    if any(isinstance(x, dict) and x.get("body_text") for x in items_list):
+                        current = {"deck_title": "Proposal Document", "sections": items_list}
+                    else:
+                        current = {"deck_title": "Proposal Deck", "slides": items_list}
             except json.JSONDecodeError:
                 pass
     if current is None:
@@ -560,8 +569,12 @@ async def generate_proposal_deck_blueprint_llm(
                 merged = json.loads(merge_json)
                 if isinstance(merged, dict):
                     slides_merged = merged.get("slides") or merged.get("Slides")
+                    sections_merged = merged.get("sections") or merged.get("Sections")
                     if isinstance(slides_merged, list) and len(slides_merged) >= 1:
                         merged["slides"] = slides_merged
+                        current = merged
+                    elif isinstance(sections_merged, list) and len(sections_merged) >= 1:
+                        merged["sections"] = sections_merged
                         current = merged
             except json.JSONDecodeError:
                 pass
