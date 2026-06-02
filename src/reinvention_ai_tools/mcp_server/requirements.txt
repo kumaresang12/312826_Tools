@@ -26,3 +26,15 @@ anthropic
 PyJWT
 requests
 cryptography
+
+# OpenTelemetry Auto-Instrumentation
+opentelemetry-api>=1.30.0
+opentelemetry-sdk>=1.30.0
+opentelemetry-distro>=0.42b0
+opentelemetry-instrumentation>=0.42b0
+opentelemetry-instrumentation-fastapi>=0.42b0
+opentelemetry-instrumentation-starlette>=0.42b0
+opentelemetry-instrumentation-httpx>=0.42b0
+opentelemetry-instrumentation-sqlalchemy>=0.42b0
+opentelemetry-instrumentation-redis>=0.42b0
+opentelemetry-exporter-otlp-proto-grpc>=1.30.0

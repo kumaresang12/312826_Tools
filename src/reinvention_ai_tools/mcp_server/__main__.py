@@ -25,35 +25,49 @@ warnings.filterwarnings(
 
 
 def _configure_logging() -> None:
-    """Configure stdlib logging + structlog so all tool invocation logs are visible.
+    """Configure stdlib logging + structlog so all tool invocation logs are visible
+    and captured by OTEL's LoggingHandler for export to Loki.
 
     Control verbosity with LOG_LEVEL env var (default: INFO).
     """
     log_level_name = os.environ.get("LOG_LEVEL", "INFO").upper()
     log_level = getattr(logging, log_level_name, logging.INFO)
 
-    # stdlib root handler — catches logs from stdlib loggers (auth, idempotency, etc.)
-    logging.basicConfig(
-        format="%(asctime)s %(levelname)-8s [%(name)s] %(message)s",
-        datefmt="%Y-%m-%dT%H:%M:%S",
-        level=log_level,
-        stream=sys.stderr,
-        force=True,
-    )
+    # stdlib "foreign" records (uvicorn, httpx, sqlalchemy, etc.)
+    _shared_processors: list = [
+        structlog.contextvars.merge_contextvars,
+        structlog.stdlib.add_logger_name,
+        structlog.stdlib.add_log_level,
+        structlog.processors.StackInfoRenderer(),
+        structlog.dev.set_exc_info,
+        structlog.processors.TimeStamper(fmt="iso"),
+    ]
 
-    # structlog — used by tools, calls.py, extraction.py, etc.
+    formatter = structlog.stdlib.ProcessorFormatter(
+        processors=[
+            structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+            structlog.dev.ConsoleRenderer(),
+        ],
+        foreign_pre_chain=_shared_processors,
+    )
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(formatter)
+
+    root_logger = logging.getLogger()
+    root_logger.setLevel(log_level)
+
+    if not any(type(h) is logging.StreamHandler for h in root_logger.handlers):
+        root_logger.addHandler(handler)
+
+    # every structlog call (tools, artifact_persister, calls.py, etc.)
     structlog.configure(
         processors=[
-            structlog.contextvars.merge_contextvars,
-            structlog.processors.add_log_level,
-            structlog.processors.StackInfoRenderer(),
-            structlog.dev.set_exc_info,
-            structlog.processors.TimeStamper(fmt="iso"),
-            structlog.dev.ConsoleRenderer(),
+            *_shared_processors,
+            structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
         ],
         wrapper_class=structlog.make_filtering_bound_logger(log_level),
         context_class=dict,
-        logger_factory=structlog.PrintLoggerFactory(file=sys.stderr),
+        logger_factory=structlog.stdlib.LoggerFactory(),  # KEY: uses stdlib, not PrintLogger
         cache_logger_on_first_use=True,
     )
 
@@ -92,8 +106,9 @@ def _get_http_port() -> int:
 
 if __name__ == "__main__":
     _configure_logging()
+    _log = logging.getLogger(__name__)
     if run_server is None:
-        print("Error: MCP runtime not available. Install fastmcp dependency.", file=sys.stderr)
+        _log.error("MCP runtime not available. Install fastmcp dependency.")
         sys.exit(1)
     transport = _get_transport()
     if transport in ("stdio", "streamable-http", "http"):
@@ -103,8 +118,5 @@ if __name__ == "__main__":
             port=_get_http_port() if transport != "stdio" else None,
         )
     else:
-        print(
-            f"Error: Unknown transport {transport!r}. Use stdio or streamable-http.",
-            file=sys.stderr,
-        )
+        _log.error("Unknown transport %r. Use stdio or streamable-http.", transport)
         sys.exit(1)

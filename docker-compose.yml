@@ -100,8 +100,11 @@ services:
     volumes:
       - .:/app
     environment:
+    # ── Database ──
       - DATABASE_URL=postgresql://reinvention_ai:reinvention_ai@db:5432/reinvention_ai
+    # ── Redis ──
       - REDIS_URL=redis://redis:6379/0
+    # ── Minio ──
       - MINIO_ENDPOINT=minio:9000
       - MINIO_PUBLIC_ENDPOINT=44.201.20.206:9000
       - MINIO_ACCESS_KEY=reinvention_ai
@@ -109,7 +112,7 @@ services:
       - MINIO_BUCKET=artifacts-us-east
       - MINIO_PRESIGN_EXPIRES=43200
       - MINIO_SECURE=false
-
+    # ── MCP ──
       - MCP_REGISTER_STANDARD_TOOLS_FROM_DB=true
       - LLM_API_BASE=${LLM_API_BASE}
       - LLM_API_KEY=${LLM_API_KEY}
