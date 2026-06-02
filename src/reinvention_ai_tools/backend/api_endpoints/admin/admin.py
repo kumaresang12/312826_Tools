@@ -52,7 +52,7 @@ async def register_tool(
     _auth = http_request.headers.get("authorization", "").split()
     _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
     try:
-        result = await service.register_tool(request)
+        result = await service.register_tool(request, jwt_token=_jwt)
         logger.info("Tool registered: tool_id=%s version=%s", request.tool_id, request.version)
         return result
     except ValueError as e:
@@ -91,8 +91,8 @@ async def list_tools(
     summary="Get tool registration details"
 )
 async def get_tool_registration(
-    tool_id: str = Path(..., description="Tool ID (MCP namespace)", examples="tools.rfp.parseProposal"),
-    version: str = Path(..., description="Tool version (SemVer)", pattern=r'^\d+\.\d+\.\d+$', examples="1.0.0"),
+    tool_id: str = Path(..., description="Tool ID (MCP namespace)", example="tools.rfp.parseProposal"),
+    version: str = Path(..., description="Tool version (SemVer)", pattern=r'^\d+\.\d+\.\d+$', example="1.0.0"),
     service: AdminService = Depends(get_admin_service),
 ):
     """Retrieve full tool registration (schema, metadata)."""

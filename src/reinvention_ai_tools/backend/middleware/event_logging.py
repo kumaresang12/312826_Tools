@@ -92,11 +92,11 @@ def _build_context(request: Request) -> EventContext:
 
 class EventLoggingMiddleware(BaseHTTPMiddleware):
     """
-    FastAPI middleware that emits Kafka events for every non-public request.
+    FastAPI middleware that logs a structured record for every non-public request.
 
-    Placement in the middleware stack: add AFTER JWTAuthMiddleware so that
-    request.state.user is already populated when this middleware runs.
-    (In Starlette, the last add_middleware call is the innermost middleware.)
+    Note: Starlette applies middleware in reverse order of `add_middleware()` calls
+    (the last added runs first / outermost), so don't rely on add-order for
+    request.state enrichment.
     """
 
     async def dispatch(self, request: Request, call_next):  # type: ignore[override]

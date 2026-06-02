@@ -88,7 +88,6 @@ async def test_extract_context_with_llm_emits_foundry_usage_event():
     ), patch.dict(sys.modules, {"event_library": fake_event_library}):
         result = await extract_context_with_llm(
             prompt_text="Summarize this",
-            model=None,
             temperature=0.2,
             max_tokens=256,
             observability_context=context,

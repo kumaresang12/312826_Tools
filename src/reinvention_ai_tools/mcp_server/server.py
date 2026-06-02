@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from typing import Any
@@ -95,7 +94,7 @@ class _EventLoggingMiddleware:
     def _build_context(scope: dict) -> EventContext:
         """Build EventContext from ASGI scope headers and query string."""
         import urllib.parse
-        from event_library import event_context_from_jwt
+        from event_library import EventContext, event_context_from_jwt
 
         headers = dict(scope.get("headers", []))
         auth_value = headers.get(b"authorization", b"").decode()
@@ -399,8 +398,10 @@ def _register_registry_tools() -> None:
             cached = await checker.get_cached()
             if cached is not None:
                 _logger.info(
-                    "MCP idempotency hit: tool=%s trace_id=%s idempotency_key=%s",
-                    _tool_name, _trace_id, _idem_key,
+                    "MCP idempotency hit",
+                    tool=_tool_name,
+                    trace_id=_trace_id,
+                    idempotency_key=_idem_key,
                 )
                 structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 return cached.get("result")
@@ -552,8 +553,10 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
         cached = await checker.get_cached()
         if cached is not None:
             _logger.info(
-                "MCP idempotency hit: tool=%s trace_id=%s idempotency_key=%s",
-                tool_name, _trace_id, _idem_key,
+                "MCP idempotency hit",
+                tool=tool_name,
+                trace_id=_trace_id,
+                idempotency_key=_idem_key,
             )
             structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
             cached_result = cached.get("result")

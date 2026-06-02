@@ -192,8 +192,7 @@ app.add_middleware(JWTAuthMiddleware)
 # Request/response logging middleware
 app.add_middleware(RequestLoggingMiddleware)
 
-# Event logging middleware — innermost; fires Kafka events per request
-# Placed after JWTAuthMiddleware so request.state.user is already available
+# Event logging middleware — emits structured log events per request
 app.add_middleware(EventLoggingMiddleware)
 
 
