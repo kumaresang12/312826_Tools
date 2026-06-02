@@ -79,7 +79,7 @@ def coerce_document_urls(document_urls: Any) -> list[str]:
     return [str(url).strip() for url in document_urls if str(url).strip()]
 
 
-def _decode_base64(value: str) -> bytes | None:
+def decode_base64(value: str) -> bytes | None:
     if not value:
         return None
     try:
@@ -103,7 +103,7 @@ def coerce_document_uploads(document_uploads: Any) -> list[dict[str, Any]]:
         content_base64 = str(item.get("content_base64", "")).strip()
         if not filename or not content_base64:
             continue
-        content = _decode_base64(content_base64)
+        content = decode_base64(content_base64)
         if not content:
             continue
         normalized.append(
@@ -127,7 +127,7 @@ def coerce_image_inputs(image_inputs: Any) -> list[dict[str, Any]]:
             continue
         url = str(item.get("url", "")).strip() or None
         content_base64 = str(item.get("content_base64", "")).strip()
-        content = _decode_base64(content_base64) if content_base64 else None
+        content = decode_base64(content_base64) if content_base64 else None
         if not url and not content:
             continue
         normalized.append(
@@ -141,7 +141,7 @@ def coerce_image_inputs(image_inputs: Any) -> list[dict[str, Any]]:
     return normalized
 
 
-def _safe_json_dumps(value: Any) -> str:
+def safe_json_dumps(value: Any) -> str:
     try:
         return json.dumps(value, ensure_ascii=True, default=str)
     except Exception:
@@ -201,8 +201,8 @@ def _extract_document_evidence_from_bytes(
         )
         raw_text = text
         structured = {
-            "tables": table_rows[:300],
-            "table_structures": table_structures[:40],
+            "tables": table_rows[:80],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:6],
             "image_count": image_count,
             "content_type": ct,
@@ -217,8 +217,8 @@ def _extract_document_evidence_from_bytes(
         )
         raw_text = text
         structured = {
-            "tables": table_rows[:200],
-            "table_structures": table_structures[:40],
+            "tables": table_rows[:80],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:6],
             "image_count": image_count,
             "image_refs": image_refs[:20],
@@ -240,8 +240,8 @@ def _extract_document_evidence_from_bytes(
         )
         raw_text = text
         structured = {
-            "tables": table_rows[:350],
-            "table_structures": table_structures[:40],
+            "tables": table_rows[:80],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:8],
             "image_refs": image_refs[:20],
             "chart_refs": chart_refs[:20],
@@ -263,8 +263,8 @@ def _extract_document_evidence_from_bytes(
         )
         raw_text = text or cs._extract_plain_text(content)
         structured = {
-            "tables": table_rows[:350],
-            "table_structures": table_structures[:40],
+            "tables": table_rows[:80],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:8],
             "content_type": ct,
             "note": "" if text else "Legacy XLS parser unavailable; install xlrd for richer extraction.",
@@ -284,8 +284,8 @@ def _extract_document_evidence_from_bytes(
         )
         raw_text = text
         structured = {
-            "tables": table_rows[:300],
-            "table_structures": table_structures[:20],
+            "tables": table_rows[:80],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:6],
             "content_type": ct,
         }
@@ -302,7 +302,7 @@ def _extract_document_evidence_from_bytes(
             sanitize_text=cs._sanitize_text,
         )
         structured = {
-            "table_structures": table_structures[:20],
+            "table_structures": table_structures[:10],
             "chart_candidates": chart_candidates[:6],
             "content_type": ct,
         }
@@ -345,8 +345,8 @@ def _extract_document_evidence_from_bytes(
             )
             raw_text = text
             structured = {
-                "tables": table_rows[:350],
-                "table_structures": table_structures[:40],
+                "tables": table_rows[:80],
+                "table_structures": table_structures[:10],
                 "chart_candidates": chart_candidates[:8],
                 "image_refs": image_refs[:20],
                 "chart_refs": chart_refs[:20],
@@ -384,7 +384,7 @@ def _extract_document_evidence_from_bytes(
         "source_type": "document_upload",
         "source_id": source_id,
         "modality": modality,
-        "raw_text": raw_text[:15000],
+        "raw_text": raw_text[:12000],
         "structured_data": structured,
         "confidence": 0.8 if raw_text else 0.5,
         "citations": [{"document_upload": filename, "source_id": source_id}],
@@ -438,7 +438,7 @@ async def build_evidence_items(
                 "source_type": "agent_output",
                 "source_id": str(item.get("id", "agent_output")),
                 "modality": str(item.get("type", "generic")),
-                "raw_text": _safe_json_dumps(payload),
+                "raw_text": safe_json_dumps(payload),
                 "structured_data": (
                     {
                         **payload,

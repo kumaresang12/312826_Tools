@@ -3,10 +3,10 @@ Lineage API endpoints
 """
 
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from fastapi.security import HTTPBearer
 
-from reinvention_ai_tools.backend.data_models.lineage import (
+from reinvention_ai_tools.backend.schemas.lineage_schemas import (
     LineageCreateRequest,
     LineageResponse,
     LineageAncestryResponse,
@@ -17,6 +17,7 @@ from reinvention_ai_tools.backend.data_models.lineage import (
 )
 from reinvention_ai_tools.backend.services.lineage_service import LineageService
 from reinvention_ai_tools.backend.services.auth_service import get_current_tenant
+from reinvention_ai_tools.backend.utils.artifact_id import canonicalize_artifact_id
 
 router = APIRouter()
 security = HTTPBearer()
@@ -70,7 +71,7 @@ async def get_lineage_record(
         )
 
 
-@router.get("/ancestry/{artifact_id}", response_model=LineageAncestryResponse)
+@router.get("/ancestry/{artifact_id:path}", response_model=LineageAncestryResponse)
 async def get_ancestry(
     artifact_id: str,
     depth: Optional[int] = Query(None, description="Maximum depth to traverse"),
@@ -81,8 +82,9 @@ async def get_ancestry(
     Shows what created this artifact and its inputs.
     """
     lineage_service = LineageService()
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
-        ancestry = await lineage_service.get_ancestry(artifact_id, depth, tenant_id)
+        ancestry = await lineage_service.get_ancestry(canonical_artifact_id, depth, tenant_id)
         return ancestry
     except Exception as e:
         raise HTTPException(
@@ -91,7 +93,7 @@ async def get_ancestry(
         )
 
 
-@router.get("/derivations/{artifact_id}", response_model=LineageDerivationsResponse)
+@router.get("/derivations/{artifact_id:path}", response_model=LineageDerivationsResponse)
 async def get_derivations(
     artifact_id: str,
     depth: Optional[int] = Query(None, description="Maximum depth to traverse"),
@@ -102,8 +104,9 @@ async def get_derivations(
     Shows what was derived from this artifact.
     """
     lineage_service = LineageService()
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
-        derivations = await lineage_service.get_derivations(artifact_id, depth, tenant_id)
+        derivations = await lineage_service.get_derivations(canonical_artifact_id, depth, tenant_id)
         return derivations
     except Exception as e:
         raise HTTPException(
@@ -112,7 +115,7 @@ async def get_derivations(
         )
 
 
-@router.get("/impact/{artifact_id}", response_model=LineageImpactResponse)
+@router.get("/impact/{artifact_id:path}", response_model=LineageImpactResponse)
 async def get_impact_analysis(
     artifact_id: str,
     tenant_id: str = Depends(get_current_tenant),
@@ -121,8 +124,9 @@ async def get_impact_analysis(
     Impact analysis: assess impact of artifact changes/deletions.
     """
     lineage_service = LineageService()
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
-        impact = await lineage_service.get_impact_analysis(artifact_id, tenant_id)
+        impact = await lineage_service.get_impact_analysis(canonical_artifact_id, tenant_id)
         return impact
     except Exception as e:
         raise HTTPException(

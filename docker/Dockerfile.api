@@ -4,6 +4,9 @@ WORKDIR /app
 
 ENV PYTHONPATH=/app/src
 
+COPY event-library /event-library
+RUN pip install --no-cache-dir /event-library
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

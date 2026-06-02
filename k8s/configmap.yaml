@@ -1,3 +1,4 @@
+
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -29,7 +30,7 @@ data:
   # Redis - host substituted from SSM during deployment
   # SSM path: /riai/redis/host
   # ==========================================================================
-  REDIS_URL: 'redis://${REDIS_HOST}:6379/0'
+  REDIS_URL: '${REDIS_HOST}'
 
   # ==========================================================================
   # MinIO - endpoint substituted from SSM during deployment
@@ -55,7 +56,7 @@ data:
   #   - /riai/tools/llm/api_version
   #   - /riai/tools/llm/deployment
   # ==========================================================================
-  LLM_API_BASE: '${DEFAULT_LITELLM_PROXY_URL}'
+  LLM_API_BASE: '${ENVIRONMENT_URL}/litellm/'
   #LLM_API_KEY: '${LLM_API_KEY}'
   #LLM_API_VERSION: '2024-12-01-preview'
   #LLM_DEPLOYMENT: 'gpt-5.2-chat'
@@ -77,6 +78,31 @@ data:
   KEYCLOAK_JWKS_URL: '${KEYCLOAK_JWKS_URL}'
   VERIFY_TOKEN_SIGNATURE: 'true'
   MCP_AUTH_ENABLED: 'true'
-  PPT_SHOW_INFERRED_IN_SLIDE_DECK: 'true'
   KEYCLOAK_CLIENT_ID: '${KEYCLOAK_CLIENT_ID}'
   KEYCLOAK_CLIENT_SECRET: '${KEYCLOAK_CLIENT_SECRET}'
+  BACKEND_REQUIRED_ROLES: '["tools_executor","tools_admin","manager","viewer"]'
+  BACKEND_AUTH_ENABLED: 'true'
+  #BACKEND_EXPECTED_AUDIENCE=
+  
+  # ==========================================================================
+  # Tool specific configuration can be added here, e.g.:
+  # Tool_Specific_Settings: 'true'  
+  # ==========================================================================
+
+  # ==========================================================================
+  # Kafka
+  # ==========================================================================
+  KAFKA_BOOTSTRAP_SERVERS: 'kafka-cluster-kafka-bootstrap.kafka.svc.cluster.local:9092'
+  KAFKA_TOPIC_PREFIX: 'tools'
+
+  PPT_SHOW_INFERRED_IN_SLIDE_DECK: 'true'
+
+  # ==========================================================================
+  # Claude Skills (LiteLLM passthrough for PPTX/DOCX generation)
+  # CLAUDE_SKILLS_LLM: model name for passthrough skills endpoint
+  # CLAUDE_LITELLM_MODEL: listed model name for standard LiteLLM API calls
+  # ==========================================================================
+  CLAUDE_SKILLS_LLM: 'claude-sonnet-4-6'
+  CLAUDE_LITELLM_MODEL: 'azure-claude-sonnet-4-6'
+
+  NOTIFICATION_SERVICE_URL: '${ENVIRONMENT_URL}/riai/notification-service'

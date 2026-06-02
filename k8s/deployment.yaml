@@ -33,6 +33,9 @@ spec:
                 name: tools-config
             - secretRef:
                 name: tools-secrets
+          env:
+            - name: PYTHONPATH
+              value: "/app/src:/otel-auto-instrumentation-python/opentelemetry/instrumentation/auto_instrumentation:/otel-auto-instrumentation-python"
           livenessProbe:
             httpGet:
               path: /health

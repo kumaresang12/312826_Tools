@@ -23,6 +23,8 @@ on:
           - devops15
           - dev01
           - demo01
+          - uat01
+          - demo02
         default: "devops11"
       deploy:
         description: "Deploy to Kubernetes after build"
@@ -97,7 +99,7 @@ jobs:
         MINIO_ENDPOINT=/riai/minio/api_subdomain
         MINIO_PUBLIC_ENDPOINT=/riai/minio/api_subdomain
         MILVUS_URL=/riai/milvus/endpoint
-        REDIS_HOST=/riai/redis/host
+        REDIS_HOST=/riai/redis/url
         DB_HOST=/riai/aurora/cluster_endpoint
         DB_NAME=/riai/aurora/database_name
         DB_USER=/riai/aurora/master_username
@@ -113,6 +115,8 @@ jobs:
         KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
         KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
         KEYCLOAK_CLIENT_SECRET=/riai/tools/keycloak/backend_client_secret
+        ANTHROPIC_API_KEY=/riai/litellm/antropic_api_key
+        ANTHROPIC_ENDPOINT_URL=/riai/litellm/antropic_endpoint_url
 
       # Preview deployment without applying resources when true.
       dry-run: ${{ inputs.dry-run }} 
@@ -186,6 +190,8 @@ jobs:
         KEYCLOAK_JWKS_URL=/riai/keycloak/oidc/jwks_url
         KEYCLOAK_CLIENT_ID=/riai/tools/keycloak/backend_client_id
         KEYCLOAK_CLIENT_SECRET=/riai/tools/keycloak/backend_client_secret
+        ANTHROPIC_API_KEY=/riai/litellm/antropic_api_key
+        ANTHROPIC_ENDPOINT_URL=/riai/litellm/antropic_endpoint_url
       # Preview deployment without applying resources when true.
       dry-run: ${{ inputs.dry-run }}    
    

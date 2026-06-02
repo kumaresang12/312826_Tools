@@ -40,7 +40,7 @@ output_schema:
           enum: ['success', 'partial', 'failure']
         final_output_type:
           type: string
-          enum: ['pptx']
+          enum: ['pptx', 'docx']
         source_counts:
           type: object
           properties:
@@ -59,9 +59,7 @@ output_schema:
           properties:
             model:
               type: string
-            custom_skill_id:
-              type: string
-            custom_skill_version:
+            output_skill:
               type: string
         coverage_report:
           type: object
