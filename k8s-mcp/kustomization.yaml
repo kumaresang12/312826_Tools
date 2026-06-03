@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - base
+images:
+  - name: tools-mcp-server
+    newName: reinvention-ai/tools-mcp-server
+    newTag: latest

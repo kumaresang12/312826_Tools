@@ -1,0 +1,53 @@
+apiVersion: riai.accenture.com/v1
+kind: PlaceholderValues
+metadata:
+  name: tools
+
+values:
+  # ── From SSM Parameter Store ───────────────────────────────────────
+  ENVIRONMENT_URL:          "ssm:///${ENVIRONMENT}/riai/environment/base_url"
+  LITELLM_DB_URL:           "ssm:///${ENVIRONMENT}/riai/litellm/host"
+  DEFAULT_LITELLM_PROXY_URL: "ssm:///${ENVIRONMENT}/riai/litellm/url"
+  MINIO_ENDPOINT:           "ssm:///${ENVIRONMENT}/riai/minio/api_subdomain"
+  MILVUS_URL:               "ssm:///${ENVIRONMENT}/riai/milvus/endpoint"
+  REDIS_HOST:               "ssm:///${ENVIRONMENT}/riai/redis/url"
+  DB_HOST:                  "ssm:///${ENVIRONMENT}/riai/aurora/cluster_endpoint"
+  DB_NAME:                  "ssm:///${ENVIRONMENT}/riai/aurora/database_name"
+  DB_USER:                  "ssm:///${ENVIRONMENT}/riai/aurora/master_username"
+  DB_PASSWORD:              "ssm:///${ENVIRONMENT}/riai/aurora/master_password"
+  MINIO_ACCESS_KEY:         "ssm:///${ENVIRONMENT}/riai/minio/access_key"
+  MINIO_SECRET_KEY:         "ssm:///${ENVIRONMENT}/riai/minio/secret_key"
+  LLM_API_KEY:              "ssm:///${ENVIRONMENT}/riai/litellm/keys/key-tools-tenant1"
+  KEYCLOAK_URL:             "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/url"
+  REALM:                    "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/realm"
+  EXPECTED_AUDIENCE:        "ssm:///${ENVIRONMENT}/riai/canvas/keycloak/backend_client_id"
+  KEYCLOAK_JWKS_URL:        "ssm:///${ENVIRONMENT}/riai/keycloak/oidc/jwks_url"
+  KEYCLOAK_CLIENT_ID:       "ssm:///${ENVIRONMENT}/riai/tools/keycloak/backend_client_id"
+  KEYCLOAK_CLIENT_SECRET:   "ssm:///${ENVIRONMENT}/riai/tools/keycloak/backend_client_secret"
+  ANTHROPIC_API_KEY:        "ssm:///${ENVIRONMENT}/riai/litellm/antropic_api_key"
+  ANTHROPIC_ENDPOINT_URL:   "ssm:///${ENVIRONMENT}/riai/litellm/antropic_endpoint_url"
+
+  # ── From workflow environment ──────────────────────────────────────
+  ENVIRONMENT: "env://ENVIRONMENT"
+
+# Optional: suggested values for local development
+localDefaults:
+  ENVIRONMENT_URL: "http://localhost"
+  DB_HOST: "localhost"
+  DB_NAME: "tools"
+  DB_USER: "postgres"
+  DB_PASSWORD: "devpassword"
+  REDIS_HOST: "localhost"
+  MINIO_ENDPOINT: "localhost:9000"
+  MINIO_ACCESS_KEY: "minioadmin"
+  MINIO_SECRET_KEY: "minioadmin"
+  LLM_API_KEY: "dev-key"
+  KEYCLOAK_URL: "http://localhost:8080"
+  REALM: "dev"
+  EXPECTED_AUDIENCE: "tools-backend-core"
+  KEYCLOAK_JWKS_URL: "http://localhost:8080/realms/dev/protocol/openid-connect/certs"
+  KEYCLOAK_CLIENT_ID: "tools-backend"
+  KEYCLOAK_CLIENT_SECRET: "dev-secret"
+  ANTHROPIC_API_KEY: "dev-key"
+  ANTHROPIC_ENDPOINT_URL: "http://localhost:8080"
+  ENVIRONMENT: "local"

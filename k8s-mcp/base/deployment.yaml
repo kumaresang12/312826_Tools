@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tools-mcp-server
+  namespace: tools
+  labels:
+    app.kubernetes.io/name: tools-mcp-server
+    app.kubernetes.io/component: mcp
+    app.kubernetes.io/part-of: tools
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tools-mcp-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tools-mcp-server
+        app.kubernetes.io/component: mcp
+        app.kubernetes.io/part-of: tools
+    spec:
+      serviceAccountName: tools-sa
+      containers:
+        - name: tools-mcp-server
+          image: tools-mcp-server:latest
+          imagePullPolicy: Always
+          ports:
+            - name: mcp
+              containerPort: 8025
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: tools-config
+            - secretRef:
+                name: tools-secrets
+          env:
+            - name: PYTHONPATH
+              value: "/app/src:/otel-auto-instrumentation-python/opentelemetry/instrumentation/auto_instrumentation:/otel-auto-instrumentation-python"
+          livenessProbe:
+            tcpSocket:
+              port: mcp
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: '250m'
+              memory: '512Mi'
+            limits:
+              cpu: '1000m'
+              memory: '1Gi'
