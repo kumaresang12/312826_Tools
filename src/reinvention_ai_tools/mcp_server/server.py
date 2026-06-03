@@ -17,6 +17,7 @@ from .services.idempotency import IdempotencyChecker
 from .services.auth import (
     AuthenticationError,
     authenticate_request,
+    get_auth_token,
     get_auth_user,
     is_auth_enabled,
     set_auth_context,
@@ -24,7 +25,12 @@ from .services.auth import (
 from .services.policy import check_tool_policy
 from reinvention_ai_tools.config import settings
 
+import structlog
+
 __version__ = "0.1.0"
+
+# Module-level logger — used by both _register_registry_tools and register_standard_tool
+_logger = structlog.get_logger(__name__)
 
 # Logger used by MCP SDK streamable HTTP; we filter noisy ClosedResourceError after client disconnect
 _MCP_STREAMABLE_HTTP_LOGGER = "mcp.server.streamable_http"
@@ -70,6 +76,121 @@ _CORS_RESPONSE_HEADERS = [
     (b"access-control-allow-headers", b"Content-Type, Accept, Authorization, mcp-session-id, mcp-protocol-version"),
 ]
 
+class _EventLoggingMiddleware:
+    """ASGI middleware that logs a structured event record for every MCP endpoint request.
+
+    Logs:
+      - event=mcp.request.received   — at the start of the request
+      - event=mcp.request.completed  — on successful responses (< 400)
+      - event=mcp.request.failed     — on error responses (>= 400)
+
+    Context is enriched from the Authorization Bearer token when present.
+    """
+
+    def __init__(self, app: Any, mcp_path: str = "/mcp", **kwargs: Any) -> None:
+        self.app = app
+        self._mcp_path = mcp_path
+
+    @staticmethod
+    def _build_context(scope: dict) -> EventContext:
+        """Build EventContext from ASGI scope headers and query string."""
+        import urllib.parse
+        from event_library import EventContext, event_context_from_jwt
+
+        headers = dict(scope.get("headers", []))
+        auth_value = headers.get(b"authorization", b"").decode()
+        parts = auth_value.split()
+        raw_token = parts[1] if len(parts) == 2 and parts[0].lower() == "bearer" else None
+
+        # Correlation headers
+        trace_id = (headers.get(b"x-trace-id", b"") or headers.get(b"x-request-id", b"")).decode() or None
+        run_id   = (headers.get(b"x-request-id", b"") or headers.get(b"x-correlation-id", b"")).decode() or None
+
+        # Query-string overrides for tenant_id / region
+        qs = dict(urllib.parse.parse_qsl((scope.get("query_string") or b"").decode()))
+
+        if raw_token:
+            ctx = event_context_from_jwt(
+                raw_token,
+                actor_type="user",
+                trace_id=trace_id or None,
+                run_id=run_id or None,
+            )
+        else:
+            ctx = EventContext(
+                actor_type="system",
+                trace_id=trace_id or None,
+                run_id=run_id or None,
+            )
+
+        overrides = {}
+        if qs.get("tenant_id"):
+            overrides["tenant_id"] = qs["tenant_id"]
+        if qs.get("region"):
+            overrides["region"] = qs["region"]
+        if not ctx.region and not qs.get("region"):
+            overrides["region"] = settings.REGION
+        if raw_token and not ctx.jwt_token:
+            overrides["jwt_token"] = raw_token
+
+        return ctx.model_copy(update=overrides) if overrides else ctx
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path   = scope.get("path", "")
+        method = scope.get("method", "")
+
+        # Only instrument the MCP endpoint; skip OPTIONS
+        if path != self._mcp_path or method == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+
+        ctx = self._build_context(scope)
+
+        _logger.info(
+            "mcp.request.received",
+            method=method,
+            path=path,
+            tenant_id=ctx.tenant_id,
+            region=ctx.region,
+            user_id=ctx.user_id,
+            trace_id=ctx.trace_id,
+            run_id=ctx.run_id,
+        )
+
+        start = time.monotonic()
+        status_code_holder: list[int] = []
+
+        async def send_with_capture(message: dict) -> None:
+            if message.get("type") == "http.response.start":
+                status_code_holder.append(message.get("status", 200))
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_capture)
+        finally:
+            latency_ms = int((time.monotonic() - start) * 1000)
+            status_code = status_code_holder[0] if status_code_holder else 200
+            is_failure  = status_code >= 400
+            event_name  = "mcp.request.failed" if is_failure else "mcp.request.completed"
+
+            log_fn = _logger.warning if is_failure else _logger.info
+            log_fn(
+                event_name,
+                method=method,
+                path=path,
+                status_code=status_code,
+                latency_ms=latency_ms,
+                tenant_id=ctx.tenant_id,
+                region=ctx.region,
+                user_id=ctx.user_id,
+                trace_id=ctx.trace_id,
+                run_id=ctx.run_id,
+            )
+
 
 class _KeycloakAuthMiddleware:
     """ASGI middleware that extracts the Authorization header and populates auth context.
@@ -104,12 +225,20 @@ class _KeycloakAuthMiddleware:
                     auth_value or None,
                     required_roles=settings.MCP_REQUIRED_ROLES,
                 )
-                # Extract raw token for downstream OBO exchange
+                # Extract raw token for downstream use (notifications, OBO exchange)
                 raw_token = ""
-                if is_auth_enabled() and auth_value:
+                if auth_value:
                     parts = auth_value.split(" ", 1)
                     if len(parts) == 2 and parts[0].lower() == "bearer":
-                        raw_token = parts[1]                
+                        raw_token = parts[1]
+                # When auth is disabled but a token is present, decode it
+                # unverified to get real user claims for downstream services.
+                if not is_auth_enabled() and raw_token:
+                    from .services.auth import decode_token
+                    try:
+                        payload = decode_token(raw_token)
+                    except Exception:
+                        pass
                 set_auth_context(payload, raw_token)
             except AuthenticationError as exc:
                 # If auth is disabled, this won't be reached (authenticate_request returns placeholder)
@@ -193,25 +322,76 @@ def _build_tool_meta(tool: Tool) -> dict[str, Any]:
 def _register_registry_tools() -> None:
     """Register tools from the registry with FastMCP, with auth + idempotency wrapper."""
     import functools
-    import logging
-    
-    _logger = logging.getLogger(__name__)
-    
+
+    from .services.tool_lifecycle import (
+        emit_tool_completed,
+        emit_tool_failed,
+        emit_tool_invoked,
+        resolve_tenant_id,
+        schedule_notification,
+    )
+    from .services.notification_publisher import publish_tool_completion_notification, _background_tasks
+    from .services.auth import get_auth_token
+
     for tool in registry.list():
         original_fn = tool.function
         tool_name = tool.name
+        _notify_on_completion = tool.notify_on_completion
         
         @functools.wraps(original_fn)
-        async def _idempotent_wrapper(*args, _original_fn=original_fn, _tool_name=tool_name, **kwargs):
+        async def _idempotent_wrapper(*args, _original_fn=original_fn, _tool_name=tool_name, _notify=_notify_on_completion, **kwargs):
+            # ── Extract trace context from kwargs (ctx dict or top-level) ──
+            _trace_id = None
+            _idem_key = None
+            ctx_arg = kwargs.get("ctx")
+            if isinstance(ctx_arg, dict):
+                _trace_id = ctx_arg.get("trace_id")
+                _idem_key = ctx_arg.get("idempotency_key")
+            elif hasattr(ctx_arg, "trace_id"):
+                _trace_id = getattr(ctx_arg, "trace_id", None)
+                _idem_key = getattr(ctx_arg, "idempotency_key", None)
+            _ctx_vars: dict[str, str] = {"tool_name": _tool_name}
+            if _trace_id:
+                _ctx_vars["trace_id"] = _trace_id
+            if _idem_key:
+                _ctx_vars["idempotency_key"] = _idem_key
+            structlog.contextvars.bind_contextvars(**_ctx_vars)
+
             # ── Auth gate (runs BEFORE idempotency) ──────────────
             auth_user = get_auth_user()
             if auth_user is None and is_auth_enabled():
+                structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 raise AuthenticationError(
                     401, "unauthorized", "Missing or invalid Authorization header"
                 )
 
             # ── Policy gate ───────────────────────────────────────
             await check_tool_policy(_tool_name)
+            # Extract ExecutionContext fields
+            _ctx = kwargs.get("ctx") or (args[0] if args else None)
+            if isinstance(_ctx, dict):
+                _region = _ctx.get("region")
+                _trace_id = _ctx.get("trace_id")
+                _run_id = _ctx.get("hub_run_id")
+                _auth = _ctx.get("auth_claims") or {}
+                _tenant_id = resolve_tenant_id(auth_user, _ctx.get("tenant_id"))
+            else:
+                _region = getattr(_ctx, "region", None)
+                _trace_id = getattr(_ctx, "trace_id", None)
+                _run_id = getattr(_ctx, "hub_run_id", None)
+                _auth = getattr(_ctx, "auth_claims", None) or {}
+                _tenant_id = resolve_tenant_id(auth_user, getattr(_ctx, "tenant_id", None))
+            _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or get_auth_token() or None
+
+            # Propagate resolved tenant_id back into ctx so downstream
+            # consumers (e.g. build_llm_usage_event_context) have the
+            # authoritative tenant_id (resolved from JWT claims / auth context),
+            # and so the idempotency key is scoped to the correct tenant.
+            if _ctx is not None and _tenant_id:
+                if hasattr(_ctx, "tenant_id"):
+                    _ctx.tenant_id = _tenant_id
+                elif isinstance(_ctx, dict):
+                    _ctx["tenant_id"] = _tenant_id
 
             arguments = dict(kwargs)
             if args:
@@ -220,23 +400,48 @@ def _register_registry_tools() -> None:
             checker = IdempotencyChecker(_tool_name, arguments)
             cached = await checker.get_cached()
             if cached is not None:
-                _logger.info(f"MCP idempotency hit for tool '{_tool_name}'")
+                _logger.info(
+                    "MCP idempotency hit",
+                    tool=_tool_name,
+                    trace_id=_trace_id,
+                    idempotency_key=_idem_key,
+                )
+                structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 return cached.get("result")
-            
-            _logger.info(f"MCP tool invocation START: '{_tool_name}'")
-            t0 = time.monotonic()
+
+            _start = time.monotonic()
+            await emit_tool_invoked(
+                tool_name=_tool_name, tenant_id=_tenant_id, region=_region,
+                trace_id=_trace_id, run_id=_run_id, jwt_token=_jwt,
+            )
+
             try:
                 result = await _original_fn(*args, **kwargs)
-                elapsed = time.monotonic() - t0
-                _logger.info(f"MCP tool invocation OK: '{_tool_name}' elapsed={elapsed:.1f}s")
-            except Exception as exc:
-                elapsed = time.monotonic() - t0
-                _logger.error(
-                    f"MCP tool invocation FAILED: '{_tool_name}' elapsed={elapsed:.1f}s "
-                    f"error={type(exc).__name__}: {exc}"
+            except Exception as _exc:
+                _latency = int((time.monotonic() - _start) * 1000)
+                await emit_tool_failed(
+                    tool_name=_tool_name, tenant_id=_tenant_id, region=_region,
+                    trace_id=_trace_id, run_id=_run_id, jwt_token=_jwt,
+                    latency_ms=_latency, error_message=str(_exc),
+                    error_type=type(_exc).__name__,
                 )
+                if _notify and auth_user:
+                    schedule_notification(
+                        tool_name=_tool_name,
+                        elapsed_seconds=(time.monotonic() - _start),
+                        auth_claims=auth_user,
+                        success=False,
+                        error_message=str(_exc)[:500],
+                    )
                 raise
-            
+
+            _latency = int((time.monotonic() - _start) * 1000)
+            await emit_tool_completed(
+                tool_name=_tool_name, tenant_id=_tenant_id, region=_region,
+                trace_id=_trace_id, run_id=_run_id, jwt_token=_jwt,
+                latency_ms=_latency,
+            )
+
             result_to_cache = result
             if hasattr(result, "model_dump"):
                 result_to_cache = result.model_dump()
@@ -244,6 +449,26 @@ def _register_registry_tools() -> None:
                 result_to_cache = result.dict()
             
             await checker.cache({"result": result_to_cache, "tool_name": _tool_name})
+
+            # ── Fire-and-forget success notification ──────────────
+            if _notify and auth_user:
+                _bucket = None
+                _key = None
+                if isinstance(result_to_cache, dict):
+                    _bucket = result_to_cache.get("bucket")
+                    _key = result_to_cache.get("key")
+                elif hasattr(result, "bucket"):
+                    _bucket = getattr(result, "bucket", None)
+                    _key = getattr(result, "key", None)
+                schedule_notification(
+                    tool_name=_tool_name,
+                    elapsed_seconds=(time.monotonic() - _start),
+                    auth_claims=auth_user,
+                    success=True,
+                    bucket=_bucket,
+                    key=_key,
+                )
+
             return result
         
         # FastMCP's tool() decorator registers the tool with the server.
@@ -272,6 +497,13 @@ def _ensure_tools_registered_and_bound() -> None:
 def register_standard_tool(tool_instance: ToolBase) -> None:
     """Register a ToolBase implementation using the standard context schema, with idempotency."""
     import logging
+
+    from .services.tool_lifecycle import (
+        emit_tool_completed,
+        emit_tool_failed,
+        emit_tool_invoked,
+        resolve_tenant_id,
+    )
     
     _logger = logging.getLogger(__name__)
     validate_tool_id(tool_instance.NAMESPACE)
@@ -286,15 +518,33 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
     tool_name = tool_instance.NAMESPACE
 
     async def _entry(ctx: ExecutionContext) -> ToolResult:
+        _trace_id = ctx.trace_id
+        _idem_key = ctx.idempotency_key
+        _ctx_vars: dict[str, str] = {"tool_name": tool_name, "idempotency_key": _idem_key}
+        if _trace_id:
+            _ctx_vars["trace_id"] = _trace_id
+        structlog.contextvars.bind_contextvars(**_ctx_vars)
+
         # ── Auth gate (runs BEFORE idempotency) ──────────────
         auth_user = get_auth_user()
         if auth_user is None and is_auth_enabled():
+            structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
             raise AuthenticationError(
                 401, "unauthorized", "Missing or invalid Authorization header"
             )
 
         # ── Policy gate ───────────────────────────────────────
         await check_tool_policy(tool_name)
+        _auth = ctx.auth_claims or {}
+        _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
+        _tenant_id = resolve_tenant_id(auth_user, ctx.tenant_id)
+
+        # Propagate resolved tenant_id back into ctx so downstream
+        # consumers (e.g. build_llm_usage_event_context) have the
+        # authoritative tenant_id (resolved from JWT claims / auth context),
+        # and so the idempotency key is scoped to the correct tenant.
+        if _tenant_id:
+            ctx.tenant_id = _tenant_id
 
         arguments = {}
         if hasattr(ctx, "model_dump"):
@@ -307,26 +557,43 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
         checker = IdempotencyChecker(tool_name, arguments)
         cached = await checker.get_cached()
         if cached is not None:
-            _logger.info(f"MCP idempotency hit for standard tool '{tool_name}'")
+            _logger.info(
+                "MCP idempotency hit",
+                tool=tool_name,
+                trace_id=_trace_id,
+                idempotency_key=_idem_key,
+            )
+            structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
             cached_result = cached.get("result")
             if isinstance(cached_result, dict):
                 return ToolResult(**cached_result)
             return cached_result
 
-        _logger.info(f"MCP tool invocation START: '{tool_name}' tenant={getattr(ctx, 'tenant_id', '?')}")
-        t0 = time.monotonic()
+        _start = time.monotonic()
+
+        await emit_tool_invoked(
+            tool_name=tool_name, tenant_id=_tenant_id, region=ctx.region,
+            trace_id=ctx.trace_id, run_id=ctx.hub_run_id, jwt_token=_jwt,
+        )
+
         try:
             result = await tool_instance.execute(ctx)
-            elapsed = time.monotonic() - t0
-            _logger.info(f"MCP tool invocation OK: '{tool_name}' elapsed={elapsed:.1f}s")
-        except Exception as exc:
-            elapsed = time.monotonic() - t0
-            _logger.error(
-                f"MCP tool invocation FAILED: '{tool_name}' elapsed={elapsed:.1f}s "
-                f"error={type(exc).__name__}: {exc}"
+        except Exception as _exc:
+            await emit_tool_failed(
+                tool_name=tool_name, tenant_id=_tenant_id, region=ctx.region,
+                trace_id=ctx.trace_id, run_id=ctx.hub_run_id, jwt_token=_jwt,
+                latency_ms=int((time.monotonic() - _start) * 1000),
+                error_message=str(_exc), error_type=type(_exc).__name__,
             )
             raise
-        
+
+        _latency_ms = int((time.monotonic() - _start) * 1000)
+        await emit_tool_completed(
+            tool_name=tool_name, tenant_id=_tenant_id, region=ctx.region,
+            trace_id=ctx.trace_id, run_id=ctx.hub_run_id, jwt_token=_jwt,
+            latency_ms=_latency_ms,
+        )
+
         result_to_cache = result
         if hasattr(result, "model_dump"):
             result_to_cache = result.model_dump()
@@ -369,17 +636,24 @@ def run_server(
     if not any(isinstance(f, _SuppressClosedResourceErrorFilter) for f in _mcp_logger.filters):
         _mcp_logger.addFilter(_SuppressClosedResourceErrorFilter())
 
+    # EVENT_LIBRARY_LOG_LEVEL (e.g. "DEBUG"). Defaulting to DEBUG for every
+    if settings.EVENT_LIBRARY_LOG_LEVEL:
+        logging.getLogger("event_library").setLevel(
+            settings.EVENT_LIBRARY_LOG_LEVEL.upper()
+        )
+
     # Tool registration / binding must happen before the server starts accepting connections
     _ensure_tools_registered_and_bound()
 
     if transport in ("streamable-http", "http"):
         kwargs: dict[str, Any] = {
             "path": path,
-            "json_response": True,
+            #"json_response": True, # converting the mcp to SSE transport from streamable-http, we need to disable the json_response to allow streaming responses. The mcp protocol messages are still JSON objects, but they are sent as text/event-stream with SSE framing instead of application/json.
             "stateless_http": True,
             "middleware": [
                 Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),
                 Middleware(_KeycloakAuthMiddleware, mcp_path=path),
+                Middleware(_EventLoggingMiddleware, mcp_path=path),
             ],
             "uvicorn_config": {
                 "timeout_keep_alive": 900,

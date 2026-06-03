@@ -2,10 +2,12 @@
 Artifact API endpoints
 """
 
+import logging
+
 from reinvention_ai_tools.backend.services.exceptions import InvalidArtifactType
 from reinvention_ai_tools.backend.services.exceptions import ResidencyViolation
 from typing import Optional, List
-from fastapi import APIRouter, HTTPException, status, Query, Response
+from fastapi import APIRouter, HTTPException, Request, status, Query, Response
 
 from reinvention_ai_tools.backend.schemas.artifact_schemas import (
     CreateArtifactRequest,
@@ -22,6 +24,9 @@ from reinvention_ai_tools.backend.schemas.export_schemas import (
 )
 
 from reinvention_ai_tools.backend.services.artifact_service import ArtifactService
+from reinvention_ai_tools.backend.utils.artifact_id import canonicalize_artifact_id
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -45,6 +50,7 @@ router = APIRouter()
 )
 async def create_artifact(
     request: CreateArtifactRequest,
+    http_request: Request,
     response: Response,
     tenant_id: str = Query(..., description="Tenant ID"),
     region: str = "us-east-1",
@@ -53,11 +59,21 @@ async def create_artifact(
     Create a new artifact with versioning and lineage tracking.
     Supports idempotent creation via idempotency_key.
     """
+    _auth = http_request.headers.get("authorization", "").split()
+    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
     artifact_service = ArtifactService()
     try:
-        artifact = await artifact_service.create_artifact(request, tenant_id, region, response)
+        artifact = await artifact_service.create_artifact(request, tenant_id, region, jwt_token=_jwt, response=response)
+        logger.info(
+            "Artifact created: tenant=%s artifact_id=%s artifact_type=%s idempotency_key=%s",
+            tenant_id,
+            getattr(artifact, "artifact_id", "?"),
+            request.artifact_type,
+            request.idempotency_key,
+        )
         return artifact
     except ResidencyViolation as e:
+        logger.warning("Residency violation: tenant=%s region=%s", tenant_id, region)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
@@ -66,6 +82,7 @@ async def create_artifact(
             }
         )
     except InvalidArtifactType as e:
+        logger.warning("Invalid artifact type: tenant=%s type=%s", tenant_id, request.artifact_type)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
@@ -76,7 +93,7 @@ async def create_artifact(
     except HTTPException:
         raise
     except Exception as e:
-        print(f"Unexpected error in create_artifact: {str(e)}")
+        logger.exception("Unexpected error in create_artifact: tenant=%s error=%s", tenant_id, str(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
@@ -100,15 +117,17 @@ async def get_artifact(
     try:
         artifact = await artifact_service.get_artifact(artifact_id, tenant_id, version=version)
         if not artifact:
+            logger.warning("Artifact not found: tenant=%s artifact_id=%s version=%s", tenant_id, artifact_id, version)
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Artifact {artifact_id} not found"
             )
+        logger.info("Artifact retrieved: tenant=%s artifact_id=%s version=%s", tenant_id, artifact_id, version)
         return artifact
     except HTTPException:
         raise
     except Exception as e:
-        print("Exception", e)
+        logger.exception("Error fetching artifact: tenant=%s artifact_id=%s error=%s", tenant_id, artifact_id, str(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(e)
@@ -125,10 +144,13 @@ async def search_artifacts(
     """
     artifact_service = ArtifactService()
     try:
-        return await artifact_service.search_artifacts(request=request, tenant_id=tenant_id)
+        result = await artifact_service.search_artifacts(request=request, tenant_id=tenant_id)
+        logger.info("Artifact search: tenant=%s query=%r hits=%s", tenant_id, request.query, getattr(result, 'total', '?'))
+        return result
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Artifact search failed: tenant=%s error=%s", tenant_id, str(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
@@ -142,21 +164,29 @@ async def search_artifacts(
 async def create_artifact_version(
     artifact_id: str,
     request: CreateVersionRequest,
+    http_request: Request,
     tenant_id: str = Query(..., description="Tenant ID"),
     region: str = "us-east-1",
 ):
     """Create a new immutable version for an existing artifact."""
+    _auth = http_request.headers.get("authorization", "").split()
+    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
     artifact_service = ArtifactService()
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
-        return await artifact_service.create_artifact_version(
-            artifact_id=artifact_id,
+        result = await artifact_service.create_artifact_version(
+            artifact_id=canonical_artifact_id,
             request=request,
             tenant_id=tenant_id,
             region=region,
+            jwt_token=_jwt,
         )
+        logger.info("Version created: tenant=%s artifact_id=%s version=%s", tenant_id, canonical_artifact_id, request.new_version)
+        return result
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Failed to create version: tenant=%s artifact_id=%s error=%s", tenant_id, canonical_artifact_id, str(e))
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 
@@ -167,11 +197,18 @@ async def list_artifact_versions(
 ):
     """List all versions for an artifact."""
     artifact_service = ArtifactService()
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
-        return await artifact_service.list_artifact_versions(artifact_id=artifact_id, tenant_id=tenant_id)
+        result = await artifact_service.list_artifact_versions(
+            artifact_id=canonical_artifact_id,
+            tenant_id=tenant_id,
+        )
+        logger.info("Versions listed: tenant=%s artifact_id=%s", tenant_id, canonical_artifact_id)
+        return result
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Failed to list versions: tenant=%s artifact_id=%s error=%s", tenant_id, canonical_artifact_id, str(e))
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 @router.post(
@@ -189,15 +226,22 @@ async def export_artifact(
 ) -> ExportResponse:
     """Export artifact in the requested format with policy gates and signed URL."""
     artifact_service = ArtifactService()
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
-        return await artifact_service.export_artifact(
-            artifact_id=artifact_id,
+        result = await artifact_service.export_artifact(
+            artifact_id=canonical_artifact_id,
             tenant_id=tenant_id,
             request=request,
         )
+        logger.info(
+            "Artifact exported: tenant=%s artifact_id=%s format=%s",
+            tenant_id, canonical_artifact_id, request.format,
+        )
+        return result
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Export failed: tenant=%s artifact_id=%s error=%s", tenant_id, canonical_artifact_id, str(e))
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"code": "EXPORT_FAILED", "message": str(e)},
@@ -208,6 +252,7 @@ async def export_artifact(
 async def soft_delete_artifact(
     artifact_id: str,
     request: SoftDeleteArtifactRequest,
+    http_request: Request,
     tenant_id: str = Query(..., description="Tenant ID"),
 ):
     """
@@ -215,16 +260,26 @@ async def soft_delete_artifact(
     The artifact is not physically removed but marked with deleted status,
     deletion timestamp, and reason.
     """
+    _auth = http_request.headers.get("authorization", "").split()
+    _jwt = _auth[1] if len(_auth) == 2 and _auth[0].lower() == "bearer" else None
     artifact_service = ArtifactService()
+    canonical_artifact_id = canonicalize_artifact_id(artifact_id)
     try:
-        return await artifact_service.soft_delete_artifact(
-            artifact_id=artifact_id,
+        result = await artifact_service.soft_delete_artifact(
+            artifact_id=canonical_artifact_id,
             tenant_id=tenant_id,
             request=request,
+            jwt_token=_jwt,
         )
+        logger.info(
+            "Artifact soft-deleted: tenant=%s artifact_id=%s reason=%s",
+            tenant_id, canonical_artifact_id, request.deletion_reason,
+        )
+        return result
     except HTTPException:
         raise
     except Exception as e:
+        logger.exception("Soft delete failed: tenant=%s artifact_id=%s error=%s", tenant_id, canonical_artifact_id, str(e))
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 

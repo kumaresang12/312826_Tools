@@ -3,7 +3,14 @@ FastAPI application entry point
 """
 
 import asyncio
+import logging
 import os
+import time
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
 
 import httpx
 from fastapi import FastAPI, Request
@@ -11,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from reinvention_ai_tools.backend.api_endpoints import artifacts, lineage, admin, events
+from reinvention_ai_tools.backend.middleware import EventLoggingMiddleware
 from reinvention_ai_tools.backend.services.keycloak_auth import (
     AuthenticationError,
     decode_token,
@@ -21,9 +29,15 @@ from reinvention_ai_tools.backend.services.keycloak_auth import (
 from reinvention_ai_tools.config import settings
 from reinvention_ai_tools.backend.db_operations.database import engine, Base
 from reinvention_ai_tools.backend.data_models.artifact import Artifact, ArtifactVersion
-from reinvention_ai_tools.backend.data_models.lineage import LineageRecord
+from reinvention_ai_tools.backend.data_models.lineage import (
+    LineageRecord,
+    LineageGraphEdge,
+    LineageIntegrityCheck,
+)
 from reinvention_ai_tools.backend.data_models.tenant import TenantSettings
 from reinvention_ai_tools.backend.data_models.admin import ToolsRegistry
+
+logger = logging.getLogger(__name__)
 
 # Paths that bypass JWT authentication
 _PUBLIC_PATHS = {"/health", "/health/ready", "/docs", "/redoc", "/openapi.json"}
@@ -31,13 +45,44 @@ _PUBLIC_PATHS = {"/health", "/health/ready", "/docs", "/redoc", "/openapi.json"}
 
 async def init_db():
     try:
-        print(f"Attempting to connect to database: {settings.DATABASE_URL.split('@')[-1]}")
+        logger.info("Attempting to connect to database: %s", settings.DATABASE_URL.split('@')[-1])
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-        print("Database connection successful and tables created/verified.")
+        logger.info("Database connection successful and tables created/verified.")
     except Exception as e:
-        print(f"Database connection failed: {str(e)}")
+        logger.exception("Database connection failed: %s", str(e))
         raise
+
+
+class RequestLoggingMiddleware(BaseHTTPMiddleware):
+    """Logs every non-public request with method, path, status code and duration."""
+
+    async def dispatch(self, request: Request, call_next):
+        # Skip health/docs endpoints and CORS preflight — avoid log noise
+        if request.url.path in _PUBLIC_PATHS or request.method == "OPTIONS":
+            return await call_next(request)
+
+        start = time.perf_counter()
+        response = await call_next(request)
+        duration_ms = round((time.perf_counter() - start) * 1000, 1)
+
+        log_level = logging.WARNING if response.status_code >= 500 else logging.INFO
+        logger.log(
+            log_level,
+            "%s %s -> %s (%.1fms)",
+            request.method,
+            request.url.path,
+            response.status_code,
+            duration_ms,
+            extra={
+                "http.method": request.method,
+                "http.path": request.url.path,
+                "http.status_code": response.status_code,
+                "http.duration_ms": round(duration_ms, 1),
+                "http.client": request.client.host if request.client else None,
+            },
+        )
+        return response
 
 
 class JWTAuthMiddleware(BaseHTTPMiddleware):
@@ -66,6 +111,10 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         auth_header = request.headers.get("authorization", "")
         parts = auth_header.split()
         if len(parts) != 2 or parts[0].lower() != "bearer":
+            logger.warning(
+                "Auth rejected — missing/invalid Authorization header: %s %s",
+                request.method, request.url.path,
+            )
             return JSONResponse(
                 status_code=401,
                 content={"error": "unauthorized", "message": "Missing or invalid Authorization header"},
@@ -77,6 +126,12 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
             validate_audience(payload)
             validate_roles(payload, settings.BACKEND_REQUIRED_ROLES)
         except AuthenticationError as exc:
+            logger.warning(
+                "Auth failed: %s %s sub=%s status=%s",
+                request.method, request.url.path,
+                exc.to_dict().get("sub", "unknown"),
+                exc.status_code,
+            )
             return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
 
         request.state.user = payload
@@ -227,10 +282,16 @@ app.add_middleware(PolicyDecisionMiddleware)
 # JWT auth middleware — runs on every request (except public paths)
 app.add_middleware(JWTAuthMiddleware)
 
+# Request/response logging middleware
+app.add_middleware(RequestLoggingMiddleware)
+
+# Event logging middleware — emits structured log events per request
+app.add_middleware(EventLoggingMiddleware)
+
 
 # Include routers
 app.include_router(artifacts.router, prefix="/v1/artifacts", tags=["Artifacts"])
-# app.include_router(lineage.router, prefix="/v1/lineage", tags=["Lineage"])
+app.include_router(lineage.router, prefix="/v1/lineage", tags=["Lineage"])
 app.include_router(admin.router, prefix="/v1/admin", tags=["Admin"])
 # app.include_router(mcp.router, prefix="/v1/mcp", tags=["MCP"])
 # app.include_router(events.router, prefix="/v1/events", tags=["Events"])
@@ -238,7 +299,15 @@ app.include_router(admin.router, prefix="/v1/admin", tags=["Admin"])
 
 @app.on_event("startup")
 async def on_startup():
+    logger.info("Application starting up — service=%s version=%s", settings.APP_NAME, settings.VERSION)
     await init_db()
+    logger.info("Application startup complete.")
+
+
+@app.on_event("shutdown")
+async def on_shutdown():
+    logger.info("Application shutting down.")
+
 
 @app.get("/health")
 async def health_check():

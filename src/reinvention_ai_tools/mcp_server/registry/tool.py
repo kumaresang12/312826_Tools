@@ -27,6 +27,7 @@ class Tool:
     error_schema: dict[str, Any] | None = None
     policy_annotations: dict[str, Any] | None = None
     metadata: dict[str, Any] | None = None
+    notify_on_completion: bool = False
 
     async def execute(self, **kwargs: Any) -> Any:
         """Execute the tool with given arguments."""

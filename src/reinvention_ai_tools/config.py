@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     KAFKA_BOOTSTRAP_SERVERS: str = "localhost:9092"
     KAFKA_TOPIC_PREFIX: str = "tools"
 
+    # Set to "DEBUG" to enable verbose event_library (Kafka/JWT) trace logs.
+    EVENT_LIBRARY_LOG_LEVEL: str = ""
+
     # S3 Storage
     S3_BUCKET: str = "tools-artifacts"
     AWS_REGION: str = "us-east-1"
@@ -85,6 +88,8 @@ class Settings(BaseSettings):
 
     # Lineage
     LINEAGE_INTEGRITY_CHECK_INTERVAL_HOURS: int = 24
+    LINEAGE_HMAC_SECRET: str = ""
+    LINEAGE_CACHE_TTL: int = 300  # 5 minutes
 
     # MinIO (S3-compatible)
     MINIO_ENDPOINT: str =  "127.0.0.1:9000"
@@ -99,6 +104,9 @@ class Settings(BaseSettings):
     LLM_MODEL: str = ""
     LLM_API_BASE: str = ""  # LiteLLM proxy URL
     LLM_TEMPERATURE: str = "0.2"  # default temperature; overridable per request
+
+    # Notifications
+    NOTIFICATION_SERVICE_URL: str = ""
 
     # Residency
     SUPPORTED_REGIONS: List[str] = ["us-east-1", "eu-west-1"]

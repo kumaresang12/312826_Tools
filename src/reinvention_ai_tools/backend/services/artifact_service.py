@@ -50,6 +50,7 @@ from reinvention_ai_tools.backend.services.exceptions import (
     ResidencyViolation,
     TenantNotFound,
 )
+from reinvention_ai_tools.backend.utils.artifact_id import canonicalize_artifact_id
 from reinvention_ai_tools.config import settings
 from reinvention_ai_tools.storage.minio_client import (
     client as minio_client,
@@ -58,6 +59,7 @@ from reinvention_ai_tools.storage.minio_client import (
     build_download_url,
     _resolve_bucket,
 )
+from event_library import send_event, EventContext
 
 
 class ArtifactService:
@@ -144,6 +146,7 @@ class ArtifactService:
 
     @staticmethod
     def _parse_artifact_id(artifact_id: str) -> tuple[str, str, str]:
+        artifact_id = canonicalize_artifact_id(artifact_id)
         prefix = "artifact://"
         if not artifact_id.startswith(prefix):
             raise HTTPException(
@@ -169,6 +172,7 @@ class ArtifactService:
         request: CreateArtifactRequest,
         tenant_id: str,
         region: str,
+        jwt_token: str | None = None,
         response: Response | None = None,
     ) -> ArtifactResponse:
         """Create a new artifact and its initial 1.0.0 version."""
@@ -376,6 +380,30 @@ class ArtifactService:
                     delete_temp_artifact(request.content_uri)
                 except Exception:
                     pass
+                try:
+                    await send_event(
+                        event_type="tools.artifact.created",
+                        context=EventContext(
+                            artifact_id=str(uuid.uuid5(uuid.NAMESPACE_URL, artifact.artifact_id)),
+                            tenant_id=tenant_id,
+                            region=region,
+                            tool_id=request.metadata.created_by_tool,
+                            actor_type="system",
+                            jwt_token=jwt_token,
+                        ),
+                        payload={
+                            "artifact_id": artifact.artifact_id,
+                            "artifact_type": artifact_type,
+                            "version": version,
+                            "classification": request.classification.value,
+                            "tags": request.tags or [],
+                            "size_bytes": artifact.size_bytes,
+                            "lineage_record_id": lineage_id,
+                            "tool_id": request.metadata.created_by_tool,
+                        },
+                    )
+                except Exception:
+                    pass
                 return self._to_response(artifact)
             except (ResidencyViolation, InvalidArtifactType):
                 raise
@@ -391,8 +419,10 @@ class ArtifactService:
         request: CreateVersionRequest,
         tenant_id: str,
         region: str,
+        jwt_token: str | None = None,
     ) -> ArtifactResponse:
         """Create a new immutable version for an existing artifact."""
+        artifact_id = canonicalize_artifact_id(artifact_id)
         if region not in settings.SUPPORTED_REGIONS:
             raise ResidencyViolation(
                 tenant_id=tenant_id,
@@ -553,6 +583,28 @@ class ArtifactService:
                     delete_temp_artifact(request.content_uri)
                 except Exception:
                     pass
+                try:
+                    await send_event(
+                        event_type="tools.artifact.versioned",
+                        context=EventContext(
+                            artifact_id=artifact_id,
+                            tenant_id=tenant_id,
+                            region=region,
+                            tool_id=artifact_row.created_by_tool,
+                            actor_type="system",
+                            jwt_token=jwt_token,
+                        ),
+                        payload={
+                            "artifact_id": artifact_id,
+                            "artifact_type": artifact_row.artifact_type,
+                            "version": request.new_version,
+                            "parent_version": request.parent_version,
+                            "change_summary": request.change_summary,
+                            "size_bytes": object_size,
+                        },
+                    )
+                except Exception:
+                    pass
                 return self._to_response(artifact_row)
             except Exception:
                 await db.rollback()
@@ -566,6 +618,7 @@ class ArtifactService:
         version: str | None = None,
     ) -> ArtifactResponse:
         """Get artifact by id and optional version."""
+        artifact_id = canonicalize_artifact_id(artifact_id)
         async with AsyncSessionLocal() as db:
             artifact = (
                 await db.execute(
@@ -601,6 +654,7 @@ class ArtifactService:
 
     async def list_artifact_versions(self, artifact_id: str, tenant_id: str) -> ArtifactVersionListResponse:
         """Return all versions for a given artifact, newest first."""
+        artifact_id = canonicalize_artifact_id(artifact_id)
         async with AsyncSessionLocal() as db:
             artifact = (
                 await db.execute(
@@ -770,8 +824,10 @@ class ArtifactService:
         artifact_id: str,
         tenant_id: str,
         request: SoftDeleteArtifactRequest,
+        jwt_token: str | None = None,
     ) -> ArtifactResponse:
         """Soft delete an artifact by marking it as deleted."""
+        artifact_id = canonicalize_artifact_id(artifact_id)
         async with AsyncSessionLocal() as db:
             artifact = (
                 await db.execute(
@@ -808,6 +864,28 @@ class ArtifactService:
             await db.commit()
             await db.refresh(artifact)
 
+            try:
+                await send_event(
+                    event_type="tools.artifact.deleted",
+                    context=EventContext(
+                        artifact_id=artifact_id,
+                        tenant_id=tenant_id,
+                        tool_id=artifact.created_by_tool,
+                        actor_type="system",
+                        jwt_token=jwt_token,
+                    ),
+                    payload={
+                        "artifact_id": artifact_id,
+                        "artifact_type": artifact.artifact_type,
+                        "version": artifact.version,
+                        "deleted_by": request.deleted_by,
+                        "deletion_reason": request.deletion_reason,
+                        "deleted_at": str(artifact.deleted_at),
+                    },
+                )
+            except Exception:
+                pass
+
             return self._to_response(artifact)
 
     async def export_artifact(
@@ -817,6 +895,7 @@ class ArtifactService:
         request: ExportRequest,
     ) -> ExportResponse:
         """Validate format eligibility, generate a signed URL and return an ExportResponse."""
+        artifact_id = canonicalize_artifact_id(artifact_id)
         artifact = await self.get_artifact(artifact_id, tenant_id, version=request.version)
 
         artifact_type = (

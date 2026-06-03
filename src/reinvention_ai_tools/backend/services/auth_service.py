@@ -18,3 +18,12 @@ async def get_current_user(request: Request) -> dict:
     return request.state.user
 
 
+async def get_current_tenant(request: Request) -> str:
+    """Extract tenant_id from the authenticated user payload.
+
+    Falls back to 'default' when auth is disabled (anonymous mode).
+    """
+    user = request.state.user
+    return user.get("tenant_id") or user.get("tenantId") or "default"
+
+
