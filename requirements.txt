@@ -6,6 +6,7 @@ starlette
 
 # DB (mcp_server/db)
 sqlalchemy
+alembic
 asyncpg
 psycopg2-binary
 
