@@ -28,6 +28,9 @@ import structlog
 
 __version__ = "0.1.0"
 
+# Module-level logger — used by both _register_registry_tools and register_standard_tool
+_logger = structlog.get_logger(__name__)
+
 # Logger used by MCP SDK streamable HTTP; we filter noisy ClosedResourceError after client disconnect
 _MCP_STREAMABLE_HTTP_LOGGER = "mcp.server.streamable_http"
 
@@ -71,6 +74,121 @@ _CORS_RESPONSE_HEADERS = [
     (b"access-control-allow-methods", b"GET, POST, DELETE, OPTIONS"),
     (b"access-control-allow-headers", b"Content-Type, Accept, Authorization, mcp-session-id, mcp-protocol-version"),
 ]
+
+class _EventLoggingMiddleware:
+    """ASGI middleware that logs a structured event record for every MCP endpoint request.
+
+    Logs:
+      - event=mcp.request.received   — at the start of the request
+      - event=mcp.request.completed  — on successful responses (< 400)
+      - event=mcp.request.failed     — on error responses (>= 400)
+
+    Context is enriched from the Authorization Bearer token when present.
+    """
+
+    def __init__(self, app: Any, mcp_path: str = "/mcp", **kwargs: Any) -> None:
+        self.app = app
+        self._mcp_path = mcp_path
+
+    @staticmethod
+    def _build_context(scope: dict) -> EventContext:
+        """Build EventContext from ASGI scope headers and query string."""
+        import urllib.parse
+        from event_library import EventContext, event_context_from_jwt
+
+        headers = dict(scope.get("headers", []))
+        auth_value = headers.get(b"authorization", b"").decode()
+        parts = auth_value.split()
+        raw_token = parts[1] if len(parts) == 2 and parts[0].lower() == "bearer" else None
+
+        # Correlation headers
+        trace_id = (headers.get(b"x-trace-id", b"") or headers.get(b"x-request-id", b"")).decode() or None
+        run_id   = (headers.get(b"x-request-id", b"") or headers.get(b"x-correlation-id", b"")).decode() or None
+
+        # Query-string overrides for tenant_id / region
+        qs = dict(urllib.parse.parse_qsl((scope.get("query_string") or b"").decode()))
+
+        if raw_token:
+            ctx = event_context_from_jwt(
+                raw_token,
+                actor_type="user",
+                trace_id=trace_id or None,
+                run_id=run_id or None,
+            )
+        else:
+            ctx = EventContext(
+                actor_type="system",
+                trace_id=trace_id or None,
+                run_id=run_id or None,
+            )
+
+        overrides = {}
+        if qs.get("tenant_id"):
+            overrides["tenant_id"] = qs["tenant_id"]
+        if qs.get("region"):
+            overrides["region"] = qs["region"]
+        if not ctx.region and not qs.get("region"):
+            overrides["region"] = settings.REGION
+        if raw_token and not ctx.jwt_token:
+            overrides["jwt_token"] = raw_token
+
+        return ctx.model_copy(update=overrides) if overrides else ctx
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path   = scope.get("path", "")
+        method = scope.get("method", "")
+
+        # Only instrument the MCP endpoint; skip OPTIONS
+        if path != self._mcp_path or method == "OPTIONS":
+            await self.app(scope, receive, send)
+            return
+
+        ctx = self._build_context(scope)
+
+        _logger.info(
+            "mcp.request.received",
+            method=method,
+            path=path,
+            tenant_id=ctx.tenant_id,
+            region=ctx.region,
+            user_id=ctx.user_id,
+            trace_id=ctx.trace_id,
+            run_id=ctx.run_id,
+        )
+
+        start = time.monotonic()
+        status_code_holder: list[int] = []
+
+        async def send_with_capture(message: dict) -> None:
+            if message.get("type") == "http.response.start":
+                status_code_holder.append(message.get("status", 200))
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_capture)
+        finally:
+            latency_ms = int((time.monotonic() - start) * 1000)
+            status_code = status_code_holder[0] if status_code_holder else 200
+            is_failure  = status_code >= 400
+            event_name  = "mcp.request.failed" if is_failure else "mcp.request.completed"
+
+            log_fn = _logger.warning if is_failure else _logger.info
+            log_fn(
+                event_name,
+                method=method,
+                path=path,
+                status_code=status_code,
+                latency_ms=latency_ms,
+                tenant_id=ctx.tenant_id,
+                region=ctx.region,
+                user_id=ctx.user_id,
+                trace_id=ctx.trace_id,
+                run_id=ctx.run_id,
+            )
 
 
 class _KeycloakAuthMiddleware:
@@ -203,7 +321,6 @@ def _build_tool_meta(tool: Tool) -> dict[str, Any]:
 def _register_registry_tools() -> None:
     """Register tools from the registry with FastMCP, with auth + idempotency wrapper."""
     import functools
-    import logging
 
     from .services.tool_lifecycle import (
         emit_tool_completed,
@@ -212,9 +329,9 @@ def _register_registry_tools() -> None:
         resolve_tenant_id,
         schedule_notification,
     )
-    
-    _logger = logging.getLogger(__name__)
-    
+    from .services.notification_publisher import publish_tool_completion_notification, _background_tasks
+    from .services.auth import get_auth_token
+
     for tool in registry.list():
         original_fn = tool.function
         tool_name = tool.name
@@ -281,8 +398,10 @@ def _register_registry_tools() -> None:
             cached = await checker.get_cached()
             if cached is not None:
                 _logger.info(
-                    f"MCP idempotency hit for tool '{_tool_name}'"
-                    f" trace_id={_trace_id} idempotency_key={_idem_key}"
+                    "MCP idempotency hit",
+                    tool=_tool_name,
+                    trace_id=_trace_id,
+                    idempotency_key=_idem_key,
                 )
                 structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
                 return cached.get("result")
@@ -434,8 +553,10 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
         cached = await checker.get_cached()
         if cached is not None:
             _logger.info(
-                f"MCP idempotency hit for standard tool '{tool_name}'"
-                f" trace_id={_trace_id} idempotency_key={_idem_key}"
+                "MCP idempotency hit",
+                tool=tool_name,
+                trace_id=_trace_id,
+                idempotency_key=_idem_key,
             )
             structlog.contextvars.unbind_contextvars(*_ctx_vars.keys())
             cached_result = cached.get("result")
@@ -527,6 +648,7 @@ def run_server(
             "middleware": [
                 Middleware(_MCPInspectorBrowserMiddleware, mcp_path=path),
                 Middleware(_KeycloakAuthMiddleware, mcp_path=path),
+                Middleware(_EventLoggingMiddleware, mcp_path=path),
             ],
             "uvicorn_config": {
                 "timeout_keep_alive": 900,

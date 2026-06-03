@@ -24,4 +24,4 @@ COPY . .
 
 EXPOSE 8025
 
-CMD ["python", "-m", "reinvention_ai_tools.mcp_server", "--http", "--host", "0.0.0.0", "--port", "8025"]
+CMD ["opentelemetry-instrument", "python", "-m", "reinvention_ai_tools.mcp_server", "--http", "--host", "0.0.0.0", "--port", "8025"]

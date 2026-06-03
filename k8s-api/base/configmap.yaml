@@ -1,0 +1,80 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tools-config
+  namespace: tools
+  labels:
+    app.kubernetes.io/part-of: tools
+data:
+  # Application
+  APP_HOST: '0.0.0.0'
+  APP_PORT: '8000'
+  MCP_PORT: '8025'
+  LOG_LEVEL: 'INFO'
+  ENVIRONMENT: 'prod'
+
+  # Database (host substituted from SSM)
+  DB_PORT: '5432'
+  DB_SSLMODE: 'require'
+  DB_HOST: '${DB_HOST}'
+  DB_NAME: '${DB_NAME}'
+
+  BACKEND_API_URL: '${ENVIRONMENT_URL}/riai/tools'
+
+  # Redis
+  REDIS_URL: '${REDIS_HOST}'
+
+  # MinIO
+  MINIO_ENDPOINT: '${MINIO_ENDPOINT}'
+  MINIO_BUCKET_NAME: 'artifacts-us-east'
+  MINIO_BUCKET: 'artifacts-us-east'
+  MINIO_PRESIGN_EXPIRES: '43200'
+  MINIO_SECURE: 'true'
+  MINIO_PUBLIC_ENDPOINT: '${MINIO_ENDPOINT}'
+
+  # MCP Server
+  MCP_URL: 'http://tools-mcp-server.tools.svc.cluster.local:8025'
+  MCP_REGISTER_STANDARD_TOOLS_FROM_DB: 'true'
+
+  # LLM Configuration
+  LLM_API_BASE: '${ENVIRONMENT_URL}/litellm/'
+  LLM_MODEL: 'gpt-5.1-chat'
+  ROOT_PATH: '/riai/tools'
+
+  # Keycloak
+  KEYCLOAK_URL: '${KEYCLOAK_URL}'
+  REALM: '${REALM}'
+  EXPECTED_AUDIENCE: 'tools-backend-core'
+  MCP_REQUIRED_ROLES: '["manager"]'
+  KEYCLOAK_JWKS_URL: '${KEYCLOAK_JWKS_URL}'
+  VERIFY_TOKEN_SIGNATURE: 'true'
+  MCP_AUTH_ENABLED: 'true'
+  KEYCLOAK_CLIENT_ID: '${KEYCLOAK_CLIENT_ID}'
+  BACKEND_REQUIRED_ROLES: '["tools_executor","tools_admin","manager","viewer"]'
+  BACKEND_AUTH_ENABLED: 'true'
+
+  # Kafka
+  KAFKA_BOOTSTRAP_SERVERS: 'kafka-cluster-kafka-bootstrap.kafka.svc.cluster.local:9092'
+  KAFKA_TOPIC_PREFIX: 'tools'
+
+  PPT_SHOW_INFERRED_IN_SLIDE_DECK: 'true'
+
+  # Claude Skills
+  CLAUDE_SKILLS_LLM: 'claude-sonnet-4-6'
+  CLAUDE_LITELLM_MODEL: 'azure-claude-sonnet-4-6'
+
+  NOTIFICATION_SERVICE_URL: '${ENVIRONMENT_URL}/riai/notification-service'
+
+  # OTel configuration
+  OTEL_SERVICE_NAME: "tools"
+  OTEL_TRACES_EXPORTER: "otlp"
+  OTEL_METRICS_EXPORTER: "otlp"
+  OTEL_LOGS_EXPORTER: "otlp"
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.control-tower.svc.cluster.local:4317"
+  OTEL_EXPORTER_OTLP_PROTOCOL: "grpc"
+  OTEL_RESOURCE_ATTRIBUTES: "service.namespace=reinvention-ai,deployment.environment=production"
+  OTEL_LOG_LEVEL: "info"
+  OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: "true"
+  OTEL_PYTHON_LOG_LEVEL: "info"
+  OTEL_PYTHON_INSTRUMENTATIONS: "httpx,fastapi,starlette,sqlalchemy,redis"
+  OTEL_PYTHON_INSTRUMENTATION_HTTPX_CAPTURE_HEADERS_SANITIZE_FIELDS: "authorization,cookie,x-api-key,x-auth-token"

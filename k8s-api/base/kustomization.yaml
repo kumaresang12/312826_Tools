@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: tools
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - configmap.yaml
+  - secrets.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - hpa.yaml
+  - pdb.yaml
+  - networkpolicy.yaml
+  - external-services/minio.yaml
+  - external-services/redis.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/name: tools-api
+      app.kubernetes.io/part-of: tools
+      app.kubernetes.io/managed-by: kustomize
+    includeSelectors: false
+images:
+  - name: tools-api
+    newName: reinvention-ai/tools-api
+    newTag: latest
