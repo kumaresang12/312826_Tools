@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: tools-api
+  namespace: tools
+  labels:
+    app.kubernetes.io/name: tools-api
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: tools
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: tools-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      protocol: TCP

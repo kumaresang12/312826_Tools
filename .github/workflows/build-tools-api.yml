@@ -1,0 +1,50 @@
+name: Build Tools API
+
+on:
+  push:
+    branches: [main, dev]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
+
+  pull_request:
+    branches: [main, dev]
+    paths-ignore: ['**.md', 'docs/**']
+
+  workflow_dispatch:
+    inputs:
+      version-override:
+        description: 'Override version (leave empty for auto)'
+        required: false
+        type: string
+
+  repository_dispatch:
+    types: [build]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build:
+    name: Build & Publish
+    uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@dev
+    with:
+      app-name: tools-api
+      ecr-repository: reinvention-ai/tools-api
+      working-directory: '.'
+      python-version: '3.12'
+      skip-tests: true
+      install-method: editable
+      requirements-file: requirements.txt
+      lint-paths: 'src tests'
+      coverage-threshold: '0'
+      deployment-type: kustomize
+      manifests-path: 'k8s-api/'
+      deploy-values-path: 'deploy/'
+      dockerfile: 'docker/Dockerfile.api'
+      docker-context: '.'
+      version-override: ${{ inputs.version-override || github.event.client_payload.version || '' }}
+      caller-ref: ${{ github.event.client_payload.ref || github.ref }}
+      caller-ref-name: ${{ github.event.client_payload.ref_name || github.ref_name }}
+      caller-sha: ${{ github.event.client_payload.sha || github.sha }}
+    secrets: inherit

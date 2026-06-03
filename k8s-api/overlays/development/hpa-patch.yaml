@@ -1,0 +1,8 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: tools-api
+  namespace: tools
+spec:
+  minReplicas: 1
+  maxReplicas: 3
