@@ -50,7 +50,6 @@ data:
   VERIFY_TOKEN_SIGNATURE: 'true'
   MCP_AUTH_ENABLED: 'true'
   KEYCLOAK_CLIENT_ID: '${KEYCLOAK_CLIENT_ID}'
-  KEYCLOAK_CLIENT_SECRET: '${KEYCLOAK_CLIENT_SECRET}'
   BACKEND_REQUIRED_ROLES: '["tools_executor","tools_admin","manager","viewer"]'
   BACKEND_AUTH_ENABLED: 'true'
 
