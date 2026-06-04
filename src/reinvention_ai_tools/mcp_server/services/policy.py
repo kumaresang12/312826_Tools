@@ -85,7 +85,7 @@ async def check_tool_policy(tool_id: str) -> None:
             response.raise_for_status()
             data = response.json()
     except httpx.HTTPStatusError as exc:
-       status_code = exc.response.status_code
+        status_code = exc.response.status_code
         logger.warning(
             "Policy service returned HTTP %s for tool '%s'",
             status_code,
