@@ -42,11 +42,15 @@ flowchart TB
     end
 
     %% --- Eventing + notifications ---
-    subgraph EVENTS["📡 Eventing + Notifications"]
+    subgraph EVENTS["📡 Eventing (OBSERVABILITY ONLY)"]
         direction TB
         Kafka[("📡 Kafka<br/><b>EVENT BUS</b><br/>Topic: tools<br/>tool + LLM usage events")]
-        Notif["🔔 Notification Service<br/><b>USER ALERTS</b><br/>Consumes Kafka<br/>WebSocket push to Canvas"]
-        Kafka -.-> Notif
+    end
+
+    %% --- External notification service ---
+    subgraph NOTIF_EXT["🔔 External Services"]
+        direction TB
+        NotifExt["🔔 Notification Service<br/><b>USER ALERTS</b><br/>(not in this repo)<br/>HTTP POST receiver<br/>WebSocket delivery<br/>Gated by:<br/>notify_on_completion=true"]
     end
 
     %% --- CI/CD + Secrets ---
@@ -65,7 +69,7 @@ flowchart TB
     MCP ==>|"④ call AI"| LiteLLM
     MCP ==>|"⑤ store artifact"| MinIO
     MCP ==>|"⑥ persist via Backend"| API
-    MCP ==>|"⑦ notify user"| Notif
+    MCP -->|"⑦ notify user<br/>HTTP POST<br/>(if notify_on_completion)"| NotifExt
 
     %% ====================================================================
     %% SUPPORTING FLOWS
@@ -75,9 +79,8 @@ flowchart TB
     MCP --> Redis
     API --> Redis
 
-    MCP --> Kafka
-    Notif --> Postgres
-    Notif -. "WebSocket" .-> Users
+    MCP -->|"emit events<br/>(observability only)"| Kafka
+    NotifExt -.-->|"WebSocket"| Users
 
     CICD -.-> CORE
     SSM -.-> CORE
@@ -108,25 +111,21 @@ flowchart TB
     class MinIO storage
     class Redis cache
     class Kafka event
-    class Notif notif
+    class NotifExt notif
     class CICD,SSM ops
 
     %% ====================================================================
     %% COLORED ARROWS
     %% 0     = LiteLLM --> ExtLLMs (inside AI subgraph)
-    %% 1     = Kafka -.-> Notif (inside EVENTS subgraph)
-    %% 2-8   = numbered user journey (THICK ORANGE)
-    %% 9-12  = data plane (TEAL)
-    %% 13    = MCP --> Kafka (PURPLE)
-    %% 14    = Notif --> Postgres (TEAL)
-    %% 15    = Notif -.-> Users WebSocket (TEAL DASHED)
-    %% 16-17 = Ops (GRAY DASHED)
+    %% 1-7   = numbered user journey (THICK ORANGE)
+    %% 8-11  = data plane (TEAL)
+    %% 12    = MCP --> Kafka (observability) (PURPLE)
+    %% 13    = NotifExt -.-> Users WebSocket (TEAL DASHED)
+    %% 14-15 = Ops (GRAY DASHED)
     %% ====================================================================
     linkStyle 0 stroke:#C2185B,stroke-width:2px,color:#880E4F
-    linkStyle 1 stroke:#6A1B9A,stroke-width:2px,color:#4A148C,stroke-dasharray:5 5
-    linkStyle 2,3,4,5,6,7,8 stroke:#E65100,stroke-width:4px,color:#BF360C,font-weight:bold
-    linkStyle 9,10,11,12 stroke:#00838F,stroke-width:2px,color:#006064
-    linkStyle 13 stroke:#6A1B9A,stroke-width:3px,color:#4A148C,font-weight:bold
-    linkStyle 14 stroke:#00897B,stroke-width:2px,color:#004D40
-    linkStyle 15 stroke:#00897B,stroke-width:2px,color:#004D40,stroke-dasharray:5 5
-    linkStyle 16,17 stroke:#9E9E9E,stroke-width:1.5px,color:#616161,stroke-dasharray:5 5
+    linkStyle 1,2,3,4,5,6,7 stroke:#E65100,stroke-width:4px,color:#BF360C,font-weight:bold
+    linkStyle 8,9,10,11 stroke:#00838F,stroke-width:2px,color:#006064
+    linkStyle 12 stroke:#6A1B9A,stroke-width:3px,color:#4A148C,font-weight:bold
+    linkStyle 13 stroke:#00897B,stroke-width:2px,color:#004D40,stroke-dasharray:5 5
+    linkStyle 14,15 stroke:#9E9E9E,stroke-width:1.5px,color:#616161,stroke-dasharray:5 5

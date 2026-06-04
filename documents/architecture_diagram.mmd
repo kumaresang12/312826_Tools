@@ -86,8 +86,8 @@ flowchart TB
                 CanvasAPI["🎨 Canvas Backend<br/><b>ORCHESTRATOR</b><br/>FastAPI + WebSocket<br/>Manages user sessions,<br/>invokes Tools on behalf of users,<br/>streams results to UI"]
             end
 
-            subgraph NS_NOTIF["📂 Namespace: notification-service"]
-                NotifSvc["🔔 Notification Service<br/><b>USER-FACING ALERTS</b><br/>Consumes Kafka<br/>Persists notifications<br/>Pushes via WebSocket"]
+            subgraph NS_NOTIF["📂 Namespace: notification-service (EXTERNAL)"]
+                NotifSvc["🔔 External Notification Service<br/><b>USER-FACING ALERTS</b><br/><i style='font-size:10px'>(not in this repo)</i><br/>Receives HTTP POST from MCP<br/>Handles WebSocket to Canvas<br/>Gated by:<br/>notify_on_completion=true<br/>+ auth_user exists"]
             end
 
             subgraph NS_LITELLM["📂 Namespace: litellm"]
@@ -123,7 +123,7 @@ flowchart TB
     ToolsMCP ==>|"④ call AI model"| LiteLLM
     ToolsMCP ==>|"⑤ upload temp artifact"| ENminio
     ToolsMCP ==>|"⑥ persist + record lineage<br/>POST /v1/artifacts"| ToolsAPI
-    ToolsMCP ==>|"⑦ notify user"| NotifSvc
+    ToolsMCP -->|"⑦ notify user<br/>HTTP POST<br/>(if notify_on_completion<br/>+ auth_user)"| NotifSvc
 
     %% ====================================================================
     %% RUNTIME REQUESTS  (other inbound)
@@ -157,16 +157,15 @@ flowchart TB
     LiteLLM --> Anthropic
 
     %% ====================================================================
-    %% EVENT BUS FLOWS  (async fan-out)
+    %% EVENT BUS FLOWS  (async fan-out for OBSERVABILITY)
+    %% Note: Notifications use HTTP POST (step ⑦), NOT Kafka
     %% ====================================================================
-    ToolsMCP -->|"emit events<br/>tool.invoked/completed/failed<br/>llm.usage.recorded"| Kafka
-    Kafka -.->|"consume"| NotifSvc
+    ToolsMCP -->|"emit events<br/>tool.invoked/completed/failed<br/>llm.usage.recorded<br/>(observability only)"| Kafka
 
     %% ====================================================================
-    %% NOTIFICATION FLOWS
+    %% NOTIFICATION FLOWS (EXTERNAL SERVICE)
     %% ====================================================================
-    NotifSvc --> Aurora
-    NotifSvc -.->|"WebSocket push<br/>bell + feed"| CanvasWeb
+    NotifSvc -.->|"WebSocket push<br/>bell + feed<br/>(external svc handles)"| CanvasWeb
 
     %% ====================================================================
     %% CONFIG / DEPLOY FLOWS
@@ -223,15 +222,16 @@ flowchart TB
     %% COLORED ARROWS  (link-by-index styling)
     %% Indices follow Mermaid edge-declaration order above.
     %% 0-5   = legend example arrows (one per flow type)
-    %% 6-12  = numbered user journey  (THICK ORANGE)
+    %% 6-11  = numbered user journey  (THICK ORANGE)
+    %% 12    = step ⑦ notify user HTTP POST (ORANGE)
     %% 13-17 = other runtime inbound (BLUE)
     %% 18    = OPTIONAL admin path API->MCP  (GRAY DASHED)
     %% 19    = JWKS fetch  (GRAY DASHED)
     %% 20-26 = data / storage flows   (TEAL/CYAN)
     %% 27-28 = LLM provider links    (PINK)
-    %% 29-30 = Kafka event bus       (PURPLE)
-    %% 31-32 = user notifications    (TEAL)
-    %% 33-41 = config + CI/CD        (GRAY DASHED)
+    %% 29    = Kafka event bus (OBSERVABILITY only)  (PURPLE)
+    %% 30    = user notifications WebSocket push    (TEAL DASHED)
+    %% 31-39 = config + CI/CD        (GRAY DASHED)
     %% ====================================================================
 
     %% Legend examples - mirror real diagram colors
@@ -242,8 +242,11 @@ flowchart TB
     linkStyle 4 stroke:#6A1B9A,stroke-width:3px,color:#4A148C
     linkStyle 5 stroke:#9E9E9E,stroke-width:1.5px,color:#616161
 
-    %% Numbered user journey - vivid orange thick
-    linkStyle 6,7,8,9,10,11,12 stroke:#E65100,stroke-width:4px,color:#BF360C,font-weight:bold
+    %% Numbered user journey steps 1-6 - vivid orange thick
+    linkStyle 6,7,8,9,10,11 stroke:#E65100,stroke-width:4px,color:#BF360C,font-weight:bold
+
+    %% Step ⑦ notify user (HTTP POST to external svc) - orange
+    linkStyle 12 stroke:#E65100,stroke-width:2px,color:#BF360C
 
     %% Runtime inbound (Canvas Web/VSCode, Admin, CanvasAPI to Ingress; Ingress to API) - blue
     linkStyle 13,14,15,17 stroke:#1976D2,stroke-width:2px,color:#0D47A1
@@ -258,13 +261,11 @@ flowchart TB
     %% LLM provider links - pink
     linkStyle 27,28 stroke:#C2185B,stroke-width:2px,color:#880E4F
 
-    %% Kafka event bus - purple (solid emit, dashed consume)
+    %% Kafka event bus - purple (observability events only, not notifications)
     linkStyle 29 stroke:#6A1B9A,stroke-width:3px,color:#4A148C,font-weight:bold
-    linkStyle 30 stroke:#6A1B9A,stroke-width:2px,color:#4A148C,stroke-dasharray:5 5
 
-    %% User notifications - teal (solid persist, dashed WebSocket push)
-    linkStyle 31 stroke:#00897B,stroke-width:2px,color:#004D40
-    linkStyle 32 stroke:#00897B,stroke-width:2px,color:#004D40,stroke-dasharray:5 5
+    %% External notification service WebSocket push - teal dashed
+    linkStyle 30 stroke:#00897B,stroke-width:2px,color:#004D40,stroke-dasharray:5 5
 
     %% Config + CI/CD - gray dashed
-    linkStyle 33,34,35,36,37,38,39,40,41 stroke:#9E9E9E,stroke-width:1.5px,color:#616161,stroke-dasharray:5 5
+    linkStyle 31,32,33,34,35,36,37,38,39 stroke:#9E9E9E,stroke-width:1.5px,color:#616161,stroke-dasharray:5 5
