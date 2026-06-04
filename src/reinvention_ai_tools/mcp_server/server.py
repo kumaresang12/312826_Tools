@@ -22,6 +22,7 @@ from .services.auth import (
     is_auth_enabled,
     set_auth_context,
 )
+from .services.policy import check_tool_policy
 from reinvention_ai_tools.config import settings
 
 import structlog
@@ -364,6 +365,8 @@ def _register_registry_tools() -> None:
                     401, "unauthorized", "Missing or invalid Authorization header"
                 )
 
+            # ── Policy gate ───────────────────────────────────────
+            await check_tool_policy(_tool_name)
             # Extract ExecutionContext fields
             _ctx = kwargs.get("ctx") or (args[0] if args else None)
             if isinstance(_ctx, dict):
@@ -530,6 +533,8 @@ def register_standard_tool(tool_instance: ToolBase) -> None:
                 401, "unauthorized", "Missing or invalid Authorization header"
             )
 
+        # ── Policy gate ───────────────────────────────────────
+        await check_tool_policy(tool_name)
         _auth = ctx.auth_claims or {}
         _jwt = _auth.get("token") or _auth.get("access_token") or _auth.get("jwt") or None
         _tenant_id = resolve_tenant_id(auth_user, ctx.tenant_id)

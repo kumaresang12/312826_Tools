@@ -12,6 +12,7 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -137,6 +138,95 @@ class JWTAuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+class PolicyDecisionMiddleware(BaseHTTPMiddleware):
+    """Middleware that enforces access control via the policy decision service.
+
+    For every non-public, non-OPTIONS request it calls POST
+    <POLICY_SERVICE_URL>/v1/policies/decide with the request URI and HTTP verb
+    and forwards the caller's Bearer token.  Requests are rejected with 403
+    unless the service returns ``decision == "allow"``.
+    When POLICY_ENFORCEMENT_ENABLED is False the check is skipped entirely.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        # Skip CORS preflight
+        if request.method == "OPTIONS":
+            return await call_next(request)
+
+        # Skip public/health endpoints
+        if request.url.path in _PUBLIC_PATHS:
+            return await call_next(request)
+
+        # Enforcement disabled → pass through
+        if not settings.POLICY_ENFORCEMENT_ENABLED:
+            return await call_next(request)
+
+        auth_header = request.headers.get("authorization", "")
+        trace_id = request.headers.get("x-trace-id", "")
+        request_id = request.headers.get("x-request-id", "")
+
+        payload = {
+            "data": {
+                "api": {
+                    "uri": request.url.path,
+                    "verb": request.method,
+                }
+            }
+        }
+
+        headers = {"Content-Type": "application/json"}
+        if auth_header:
+            headers["Authorization"] = auth_header
+        if trace_id:
+            headers["x-trace-id"] = trace_id
+        else:
+            headers["x-trace-id"] = "550e8400-e29b-41d4-a716-446655440000"
+        if request_id:
+            headers["x-request-id"] = request_id
+        else:
+            headers["x-request-id"] = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+
+        policy_url = f"{settings.POLICY_SERVICE_URL.rstrip('/')}/v1/policies/decide"
+
+        try:
+            async with httpx.AsyncClient(timeout=settings.POLICY_SERVICE_TIMEOUT) as client:
+                response = await client.post(policy_url, json=payload, headers=headers)
+                response.raise_for_status()
+                data = response.json()
+        except httpx.HTTPStatusError as exc:
+            upstream_status = exc.response.status_code
+            if upstream_status == 429 or 500 <= upstream_status < 600:
+                return JSONResponse(
+                    status_code=503,
+                    content={
+                        "error": "service_unavailable",
+                        "message": f"Policy service returned {upstream_status}",
+                    },
+                )
+            return JSONResponse(
+                status_code=upstream_status,
+                content={
+                    "error": "policy_service_error",
+                    "message": f"Policy service returned {upstream_status}",
+                },
+            )
+        except Exception as exc:
+            print(f"Policy service error [{type(exc).__name__}]: {exc}")
+            return JSONResponse(
+                status_code=503,
+                content={"error": "service_unavailable", "message": "Policy decision service unreachable"},
+            )
+
+        decision = data.get("result", {}).get("decision", "deny")
+        if decision != "allow":
+            return JSONResponse(
+                status_code=403,
+                content={"error": "forbidden", "message": "Access denied by policy"},
+            )
+
+        return await call_next(request)
+
+
 app = FastAPI(
     title="Tools API",
     version="1.0.0",
@@ -185,6 +275,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Policy decision middleware — enforces ABAC/RBAC via external policy service
+app.add_middleware(PolicyDecisionMiddleware)
 
 # JWT auth middleware — runs on every request (except public paths)
 app.add_middleware(JWTAuthMiddleware)
