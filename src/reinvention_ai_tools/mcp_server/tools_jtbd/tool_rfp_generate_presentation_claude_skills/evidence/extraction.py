@@ -393,6 +393,7 @@ def _extract_document_evidence_from_bytes(
 
 async def build_evidence_items(
     *,
+    free_form_content: str,
     chat_history: list[dict[str, str]],
     agent_outputs: list[dict[str, Any]],
     document_urls: list[str],
@@ -402,6 +403,19 @@ async def build_evidence_items(
     ts_suffix: str,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     evidence_items: list[dict[str, Any]] = []
+
+    if free_form_content:
+        evidence_items.append(
+            {
+                "source_type": "free_form_content",
+                "source_id": "content_1",
+                "modality": "text",
+                "raw_text": free_form_content,
+                "structured_data": {"origin": "params.content"},
+                "confidence": 0.95,
+                "citations": [{"type": "content", "source": "params.content"}],
+            }
+        )
 
     if chat_history:
         joined = "\n".join(
@@ -559,6 +573,7 @@ async def build_evidence_items(
         )
 
     source_counts = {
+        "content_chars": len(free_form_content),
         "chat_turns": len(chat_history),
         "agent_outputs": len(agent_outputs),
         "documents": len(document_urls),

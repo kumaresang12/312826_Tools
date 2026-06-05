@@ -106,6 +106,48 @@ def _extract_text_from_response(response: Any) -> str:
     return ""
 
 
+def _coerce_stream_chunk_text(content: Any) -> str:
+    """Normalize streamed chunk content from OpenAI-compatible SDKs into text."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, bytes):
+        return content.decode("utf-8", errors="replace")
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+                continue
+            if isinstance(item, bytes):
+                parts.append(item.decode("utf-8", errors="replace"))
+                continue
+
+            text = getattr(item, "text", None)
+            if text is None and isinstance(item, dict):
+                text = item.get("text") or item.get("value")
+            if isinstance(text, bytes):
+                text = text.decode("utf-8", errors="replace")
+            if text:
+                parts.append(str(text))
+        return "".join(parts)
+    return str(content)
+
+
+def _trim_prompt_text(text: str, *, max_chars: int, label: str) -> str:
+    """Trim prompt text defensively to avoid provider context overflows."""
+    if len(text) <= max_chars:
+        return text
+    logger.warning(
+        "slide_mapping_prompt_trimmed",
+        label=label,
+        original_len=len(text),
+        trimmed_len=max_chars,
+    )
+    return text[:max_chars]
+
+
 async def _get_anthropic_client():
     """Create an AsyncAnthropic client routed through LiteLLM passthrough."""
     try:
@@ -296,7 +338,9 @@ async def extract_context_with_llm(
         async for chunk in stream:
             delta = chunk.choices[0].delta if chunk.choices else None
             if delta and delta.content:
-                collected_text.append(delta.content)
+                chunk_text = _coerce_stream_chunk_text(delta.content)
+                if chunk_text:
+                    collected_text.append(chunk_text)
     except Exception as exc:
         await emit_llm_usage_event(
             context=call_context,
@@ -340,6 +384,117 @@ async def extract_context_with_llm(
 
     logger.info(
         "context_extraction_llm_done",
+        response_len=len(raw_text),
+        latency_ms=latency_ms,
+    )
+    return raw_text.strip()
+
+
+async def generate_slide_mapping_with_llm(
+    *,
+    prompt_text: str,
+    system_prompt: str,
+    temperature: float,
+    max_tokens: int,
+    observability_context: LLMUsageEventContext | None = None,
+) -> str:
+    """Generate slide mapping JSON via LiteLLM call using Sonnet.
+
+    Uses non-streaming mode intentionally to avoid proxy/sdk stream chunk type
+    inconsistencies observed in some environments (bytes vs str).
+    """
+    try:
+        from openai import AsyncOpenAI
+    except ImportError as exc:
+        raise RuntimeError(f"openai SDK is required for LiteLLM calls: {exc}") from exc
+
+    resolved_model = _resolve_litellm_claude_model()
+    api_key = _resolve_litellm_api_key()
+    base_url = _resolve_litellm_base()
+    client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+    safe_system_prompt = _coerce_stream_chunk_text(system_prompt)
+    safe_prompt_text = _coerce_stream_chunk_text(prompt_text)
+
+    # Hard safety caps: keeps mapping robust even if upstream metadata expands unexpectedly.
+    safe_system_prompt = _trim_prompt_text(
+        safe_system_prompt,
+        max_chars=180_000,
+        label="system_prompt",
+    )
+    safe_prompt_text = _trim_prompt_text(
+        safe_prompt_text,
+        max_chars=180_000,
+        label="user_prompt",
+    )
+
+    logger.info(
+        "slide_mapping_llm_start",
+        model=resolved_model,
+        prompt_len=len(safe_prompt_text),
+        max_tokens=max_tokens,
+    )
+
+    started_at = time.monotonic()
+    call_context = (
+        observability_context.with_updates(operation_name="generate_slide_mapping_with_llm")
+        if observability_context
+        else None
+    )
+
+    try:
+        response = await client.chat.completions.create(
+            model=resolved_model,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            messages=[
+                {"role": "system", "content": safe_system_prompt},
+                {"role": "user", "content": safe_prompt_text},
+            ],
+        )
+    except Exception as exc:
+        await emit_llm_usage_event(
+            context=call_context,
+            provider="litellm",
+            model_name=resolved_model,
+            request_id=None,
+            status="failure",
+            latency_ms=int((time.monotonic() - started_at) * 1000),
+            input_tokens=None,
+            output_tokens=None,
+            total_tokens=None,
+            cost_usd="NA",
+            cost_status="not_available",
+            error_type=type(exc).__name__,
+        )
+        logger.error(
+            "slide_mapping_llm_call_error",
+            error=str(exc),
+            error_type=type(exc).__name__,
+            prompt_type=type(prompt_text).__name__,
+            system_prompt_type=type(system_prompt).__name__,
+        )
+        raise
+
+    content = response.choices[0].message.content if getattr(response, "choices", None) else ""
+    raw_text = _coerce_stream_chunk_text(content).strip()
+    latency_ms = int((time.monotonic() - started_at) * 1000)
+
+    await emit_llm_usage_event(
+        context=call_context,
+        provider="litellm",
+        model_name=resolved_model,
+        request_id=None,
+        status="success",
+        latency_ms=latency_ms,
+        input_tokens=None,
+        output_tokens=None,
+        total_tokens=None,
+        cost_usd="NA",
+        cost_status="not_available",
+    )
+
+    logger.info(
+        "slide_mapping_llm_done",
         response_len=len(raw_text),
         latency_ms=latency_ms,
     )

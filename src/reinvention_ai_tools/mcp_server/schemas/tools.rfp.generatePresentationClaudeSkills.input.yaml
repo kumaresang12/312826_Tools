@@ -28,11 +28,15 @@ input_schema:
       description: 'Optional hub run ID.'
       default: null
     params:
-      description: 'Provide at least one of: chat_history, agent_outputs, document_urls, document_uploads, image_inputs.'
+      description: 'Provide at least one of: content, chat_history, agent_outputs, document_urls, document_uploads, image_inputs.'
       allOf:
         - type: object
           additionalProperties: false
           properties:
+            content:
+              type: string
+              minLength: 1
+              description: 'Canonical free-form content input (topic, bullets, or full text).'
             chat_history:
               type: array
               description: 'Chat context as [{role, content}] items.'
@@ -96,7 +100,7 @@ input_schema:
               description: 'Optional explicit template path. Use a .pptx/.potx file when skills=''pptx'', or a .docx file when skills=''docx''.'
             template_url:
               type: string
-              description: 'Optional template URL or MinIO path.'
+              description: 'PPTX local population expects template_url from MinIO (bucket/key path or presigned URL). Takes precedence over template_upload/template_path when provided.'
             template_upload:
               type: object
               description: 'Optional template upload as base64.'
@@ -111,6 +115,14 @@ input_schema:
                   minLength: 1
                 content_type:
                   type: string
+            delete_template_after_fetch:
+              type: boolean
+              description: 'When true and template_url points to MinIO (bucket/key or presigned URL), delete that source object after successful read.'
+              default: true
+            enable_slide_mapping:
+              type: boolean
+              description: 'PPTX uses JSON slide mapping + local template population by default and as primary path.'
+              default: true
             filename:
               type: string
               description: 'Output filename. Extension will be adjusted to match the selected skill.'
@@ -140,6 +152,7 @@ input_schema:
               description: 'Max LLM output tokens. Modern models support up to 128k output.'
               default: 4096
         - anyOf:
+            - required: ['content']
             - required: ['chat_history']
             - required: ['agent_outputs']
             - required: ['document_urls']
@@ -153,6 +166,10 @@ examples:
     trace_id: null
     hub_run_id: null
     params:
+      content: 'Create a board-ready modernization deck from this narrative with concise executive bullets and clear next steps.'
+      template_url: 'https://minio.example.com/temp-storage/sessions/abc123/template.pptx?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=...'
+      delete_template_after_fetch: true
+      enable_slide_mapping: true
       chat_history:
         - role: 'user'
           content: 'Need an executive modernization deck.'
