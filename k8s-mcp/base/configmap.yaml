@@ -79,3 +79,10 @@ data:
   OTEL_PYTHON_LOG_LEVEL: "info"
   OTEL_PYTHON_INSTRUMENTATIONS: "httpx,fastapi,starlette,sqlalchemy,redis"
   OTEL_PYTHON_INSTRUMENTATION_HTTPX_CAPTURE_HEADERS_SANITIZE_FIELDS: "authorization,cookie,x-api-key,x-auth-token"
+  
+  # ==========================================================================
+  # Policy Decision Service
+  # ==========================================================================
+  POLICY_ENFORCEMENT_ENABLED: 'false'
+  POLICY_SERVICE_URL: '${ENVIRONMENT_URL}/api/security-api'
+  POLICY_SERVICE_TIMEOUT: '500'
