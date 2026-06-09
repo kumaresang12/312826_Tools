@@ -137,6 +137,11 @@ def _coerce_stream_chunk_text(content: Any) -> str:
 
 def _trim_prompt_text(text: str, *, max_chars: int, label: str) -> str:
     """Trim prompt text defensively to avoid provider context overflows."""
+    trim_enabled = os.getenv("CLAUDE_PPT_ENABLE_PROMPT_TRIMMING", "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+    if not trim_enabled:
+        return text
     if len(text) <= max_chars:
         return text
     logger.warning(
@@ -441,42 +446,74 @@ async def generate_slide_mapping_with_llm(
         else None
     )
 
-    try:
-        response = await client.chat.completions.create(
-            model=resolved_model,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            messages=[
-                {"role": "system", "content": safe_system_prompt},
-                {"role": "user", "content": safe_prompt_text},
-            ],
-        )
-    except Exception as exc:
-        await emit_llm_usage_event(
-            context=call_context,
-            provider="litellm",
-            model_name=resolved_model,
-            request_id=None,
-            status="failure",
-            latency_ms=int((time.monotonic() - started_at) * 1000),
-            input_tokens=None,
-            output_tokens=None,
-            total_tokens=None,
-            cost_usd="NA",
-            cost_status="not_available",
-            error_type=type(exc).__name__,
-        )
-        logger.error(
-            "slide_mapping_llm_call_error",
-            error=str(exc),
-            error_type=type(exc).__name__,
-            prompt_type=type(prompt_text).__name__,
-            system_prompt_type=type(system_prompt).__name__,
-        )
-        raise
+    response = None
+    last_exc: Exception | None = None
+    used_structured_output = False
+    for attempt_index, extra_kwargs in enumerate(
+        (
+            {"response_format": {"type": "json_object"}},
+            {},
+        ),
+        start=1,
+    ):
+        try:
+            response = await client.chat.completions.create(
+                model=resolved_model,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                messages=[
+                    {"role": "system", "content": safe_system_prompt},
+                    {"role": "user", "content": safe_prompt_text},
+                ],
+                **extra_kwargs,
+            )
+            used_structured_output = attempt_index == 1
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt_index == 1:
+                logger.warning(
+                    "slide_mapping_structured_output_failed",
+                    error=str(exc),
+                    error_type=type(exc).__name__,
+                )
+                continue
 
-    content = response.choices[0].message.content if getattr(response, "choices", None) else ""
+            await emit_llm_usage_event(
+                context=call_context,
+                provider="litellm",
+                model_name=resolved_model,
+                request_id=None,
+                status="failure",
+                latency_ms=int((time.monotonic() - started_at) * 1000),
+                input_tokens=None,
+                output_tokens=None,
+                total_tokens=None,
+                cost_usd="NA",
+                cost_status="not_available",
+                error_type=type(exc).__name__,
+            )
+            logger.error(
+                "slide_mapping_llm_call_error",
+                error=str(exc),
+                error_type=type(exc).__name__,
+                prompt_type=type(prompt_text).__name__,
+                system_prompt_type=type(system_prompt).__name__,
+            )
+            raise
+
+    if response is None:
+        assert last_exc is not None
+        raise last_exc
+
+    choice0 = response.choices[0] if getattr(response, "choices", None) else None
+    content = choice0.message.content if choice0 is not None else ""
     raw_text = _coerce_stream_chunk_text(content).strip()
+    finish_reason = getattr(choice0, "finish_reason", None) if choice0 is not None else None
+    usage = getattr(response, "usage", None)
+    prompt_tokens = getattr(usage, "prompt_tokens", None) if usage is not None else None
+    completion_tokens = getattr(usage, "completion_tokens", None) if usage is not None else None
+    total_tokens = getattr(usage, "total_tokens", None) if usage is not None else None
     latency_ms = int((time.monotonic() - started_at) * 1000)
 
     await emit_llm_usage_event(
@@ -498,6 +535,25 @@ async def generate_slide_mapping_with_llm(
         response_len=len(raw_text),
         latency_ms=latency_ms,
     )
+    logger.info(
+        "slide_mapping_response_diagnostics",
+        structured_output=used_structured_output,
+        finish_reason=finish_reason,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=total_tokens,
+        open_curly=raw_text.count("{"),
+        close_curly=raw_text.count("}"),
+        quote_count=raw_text.count('"'),
+        response_tail=raw_text[-200:].replace("\n", "\\n"),
+    )
+    if finish_reason in {"length", "max_tokens"}:
+        logger.warning(
+            "slide_mapping_response_truncated",
+            finish_reason=finish_reason,
+            response_len=len(raw_text),
+            completion_tokens=completion_tokens,
+        )
     return raw_text.strip()
 
 

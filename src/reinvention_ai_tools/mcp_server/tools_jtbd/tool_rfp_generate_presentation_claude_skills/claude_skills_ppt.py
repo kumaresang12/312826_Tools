@@ -49,6 +49,37 @@ load_dotenv(Path(__file__).resolve().parents[5] / ".env")
 logger = structlog.get_logger(__name__)
 
 
+def _resolve_int_env(name: str, default: int) -> int:
+    raw_value = os.getenv(name, "").strip()
+    if not raw_value:
+        return default
+    try:
+        return max(1, int(raw_value))
+    except Exception:
+        return default
+
+
+def _resolve_bool_env(name: str, default: bool) -> bool:
+    raw_value = os.getenv(name, "").strip().lower()
+    if not raw_value:
+        return default
+    return raw_value in {"1", "true", "yes", "on"}
+
+
+def _trim_text(text: str, *, max_chars: int, label: str) -> str:
+    if not _resolve_bool_env("CLAUDE_PPT_ENABLE_PROMPT_TRIMMING", False):
+        return text
+    if len(text) <= max_chars:
+        return text
+    logger.warning(
+        "prompt_trimmed",
+        label=label,
+        original_len=len(text),
+        trimmed_len=max_chars,
+    )
+    return text[:max_chars]
+
+
 def _coerce_short_text(value: Any, *, max_chars: int = 200) -> str:
     """Convert unknown metadata values into bounded printable text."""
     if value is None:
@@ -953,6 +984,11 @@ class ClaudeSkillsPresentationTool(ToolBase):
 
         # Build evidence prompt from extracted items (for context extraction LLM)
         evidence_prompt = _build_evidence_prompt(evidence_items)
+        evidence_prompt = _trim_text(
+            evidence_prompt,
+            max_chars=_resolve_int_env("CLAUDE_PPT_MAX_EVIDENCE_PROMPT_CHARS", 8_000),
+            label="evidence_prompt",
+        )
 
         logger.info(
             "claude_skills_ppt_uploads_done",
@@ -974,7 +1010,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
                 prompt_text=evidence_prompt,
                 model=None,
                 temperature=temperature,
-                max_tokens=min(max_tokens, 12000),
+                max_tokens=min(max_tokens, _resolve_int_env("CLAUDE_PPT_MAX_CONTEXT_EXTRACT_TOKENS", 2_048)),
                 observability_context=llm_observability_context,
             )
         except Exception as exc:
@@ -984,6 +1020,12 @@ class ClaudeSkillsPresentationTool(ToolBase):
         if not extracted_context:
             logger.info("using_raw_evidence_as_fallback")
             extracted_context = evidence_prompt[:60_000]
+
+        extracted_context = _trim_text(
+            extracted_context,
+            max_chars=_resolve_int_env("CLAUDE_PPT_MAX_EXTRACTED_CONTEXT_CHARS", 6_000),
+            label="extracted_context",
+        )
 
         logger.info(
             "claude_skills_ppt_context_extracted",
@@ -1015,12 +1057,22 @@ class ClaudeSkillsPresentationTool(ToolBase):
                     if isinstance(extracted_context, bytes)
                     else str(extracted_context or "")
                 )
+                context_str = _trim_text(
+                    context_str,
+                    max_chars=_resolve_int_env("CLAUDE_PPT_MAX_MAPPING_CONTEXT_CHARS", 6_000),
+                    label="mapping_context",
+                )
                 mapping_user_prompt = "\n\n".join(
                     [
                         "Map the content to template slides using the provided structure and schema.",
                         "User content:\n" + (content_str or "(No explicit content provided)"),
                         "Executive Briefing:\n" + context_str,
                     ]
+                )
+                mapping_user_prompt = _trim_text(
+                    mapping_user_prompt,
+                    max_chars=_resolve_int_env("CLAUDE_PPT_MAX_MAPPING_PROMPT_CHARS", 12_000),
+                    label="mapping_user_prompt",
                 )
                 logger.info(
                     "slide_mapping_prompt_sizes",
@@ -1034,7 +1086,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
                     prompt_text=mapping_user_prompt,
                     system_prompt=mapping_system_prompt,
                     temperature=min(temperature, 0.4),
-                    max_tokens=min(max_tokens, 12000),
+                    max_tokens=min(max_tokens, _resolve_int_env("CLAUDE_PPT_MAX_MAPPING_OUTPUT_TOKENS", 3_072)),
                     observability_context=llm_observability_context,
                 )
             except Exception as exc:
@@ -1113,6 +1165,11 @@ class ClaudeSkillsPresentationTool(ToolBase):
 
         prompt_parts.append("Executive Briefing:\n" + extracted_context)
         generation_prompt = "\n\n".join(p for p in prompt_parts if p)
+        generation_prompt = _trim_text(
+            generation_prompt,
+            max_chars=_resolve_int_env("CLAUDE_PPT_MAX_SKILLS_PROMPT_CHARS", 12_000),
+            label="skills_generation_prompt",
+        )
 
         logger.info(
             "claude_skills_final_prompt",
@@ -1152,7 +1209,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
                 file_bytes, output_filename = await generate_file_with_skills(
                     prompt_text=generation_prompt,
                     temperature=temperature,
-                    max_tokens=max_tokens,
+                    max_tokens=min(max_tokens, _resolve_int_env("CLAUDE_PPT_MAX_SKILLS_OUTPUT_TOKENS", 4_096)),
                     system_prompt=system_prompt,
                     skills=skills_list,
                     container_uploads=container_upload_ids or None,
