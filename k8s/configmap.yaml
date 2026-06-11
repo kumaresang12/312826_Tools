@@ -131,6 +131,6 @@ data:
   # ==========================================================================
   # Policy Decision Service
   # ==========================================================================
-  POLICY_ENFORCEMENT_ENABLED: 'true'
+  POLICY_ENFORCEMENT_ENABLED: 'false'
   POLICY_SERVICE_URL: '${ENVIRONMENT_URL}/api/security-api'
   POLICY_SERVICE_TIMEOUT: '500'
