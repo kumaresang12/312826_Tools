@@ -1,0 +1,165 @@
+sequenceDiagram
+    autonumber
+    
+    participant Client as MCP Client<br/>(Inspector/Claude)
+    participant Middleware as ASGI Middleware<br/>Layer
+    participant AuthMW as KeycloakAuth<br/>Middleware
+    participant BrowserMW as Inspector Browser<br/>Middleware
+    participant FastMCP as FastMCP<br/>Server
+    participant ToolWrapper as Tool Wrapper<br/>(Idempotency)
+    participant Redis as Redis Cache<br/>(Idempotency)
+    participant Registry as Tool Registry<br/>(In-Memory)
+    participant Tool as Tool Instance<br/>(ToolBase)
+    participant Persister as Artifact<br/>Persister
+    participant Backend as Backend API<br/>(Postgres)
+    participant MinIO as MinIO<br/>Object Storage
+    
+    Note over Client,MinIO: Initialization Phase (Server Startup)
+    activate Registry
+    Registry->>Registry: Load tools from DB
+    Registry->>Registry: Register ToolBase instances
+    Registry->>FastMCP: Bind tools with wrappers
+    deactivate Registry
+    
+    Note over Client,MinIO: Tool Invocation Flow
+    
+    Client->>Middleware: HTTP POST /mcp<br/>(Authorization header)
+    activate Middleware
+    
+    Middleware->>BrowserMW: Route request
+    activate BrowserMW
+    BrowserMW->>BrowserMW: Handle CORS/OPTIONS
+    BrowserMW->>AuthMW: Pass to auth middleware
+    deactivate BrowserMW
+    
+    activate AuthMW
+    AuthMW->>AuthMW: Extract Authorization header
+    AuthMW->>AuthMW: Decode & verify JWT
+    AuthMW->>AuthMW: Validate audience & roles
+    AuthMW->>AuthMW: set_auth_context(payload, token)
+    
+    alt Authentication Failed
+        AuthMW-->>Client: 401 Unauthorized<br/>{error, message}
+    end
+    
+    AuthMW->>FastMCP: Forward authenticated request
+    deactivate AuthMW
+    
+    activate FastMCP
+    FastMCP->>FastMCP: Parse MCP JSON-RPC request
+    FastMCP->>ToolWrapper: Call tool with arguments
+    deactivate FastMCP
+    
+    activate ToolWrapper
+    
+    Note over ToolWrapper,Redis: Auth Gate (Pre-Idempotency)
+    ToolWrapper->>ToolWrapper: get_auth_user()
+    alt No auth user when auth enabled
+        ToolWrapper-->>Client: AuthenticationError(401)
+    end
+    
+    Note over ToolWrapper,Redis: Idempotency Check
+    ToolWrapper->>ToolWrapper: generate_idempotency_key(tool_name, args)<br/>SHA256(tool_name:args_json)
+    
+    ToolWrapper->>Redis: get_cached_result(idempotency_key)
+    activate Redis
+    Redis-->>ToolWrapper: cached_result or None
+    deactivate Redis
+    
+    alt Cache Hit
+        ToolWrapper-->>Client: Return cached result<br/>(skip execution)
+    end
+    
+    Note over ToolWrapper,Tool: Tool Execution Path
+    
+    ToolWrapper->>ToolWrapper: Validate input schema<br/>(if standard tool)
+    ToolWrapper->>ToolWrapper: Build ExecutionContext<br/>(from ctx argument)
+    
+    ToolWrapper->>Tool: execute(ctx)
+    activate Tool
+    
+    Note over Tool: ToolBase.execute()
+    Tool->>Tool: Validate tenant_id & region
+    Tool->>Tool: Emit 'tool.invoked' event
+    Tool->>Tool: Policy enforcement<br/>(classification check)
+    Tool->>Tool: Start budget tracking
+    
+    Tool->>Tool: run(ctx)<br/>[Tool-specific logic]
+    activate Tool
+    
+    Note over Tool,MinIO: Tool Business Logic
+    Tool->>Tool: Process input parameters
+    Tool->>MinIO: Upload result to MinIO<br/>(if needed)
+    activate MinIO
+    MinIO-->>Tool: bucket, key
+    deactivate MinIO
+    
+    Tool->>Tool: Build ToolResult<br/>(artifact_refs, metrics, bucket, key)
+    deactivate Tool
+    
+    Note over Tool: Post-Run Governance
+    Tool->>Tool: Redact payload<br/>(classification-based content filtering)
+    
+    Note over Tool,Backend: Lineage Recording
+    opt lineage recorder configured
+        Tool->>Tool: lineage.record()<br/>(tool_id, inputs, policy_decisions)
+        Tool->>Tool: Attach lineage_record_id to payload
+    end
+    
+    Note over Tool,Backend: Artifact Persistence
+    alt artifact_persister configured & bucket+key present
+        Tool->>Persister: create_artifact_from_tool_result()
+        activate Persister
+        
+        Persister->>Persister: Build artifact payload<br/>(metadata, classification, content_uri)
+        
+        alt New artifact
+            Persister->>Backend: POST /v1/artifacts
+        else Version update
+            Persister->>Backend: POST /v1/artifacts/{id}/versions
+        end
+        activate Backend
+        Backend->>Backend: Create artifact record
+        Backend->>Backend: Create lineage record
+        Backend->>MinIO: Copy to permanent storage
+        activate MinIO
+        MinIO-->>Backend: Permanent content_uri
+        deactivate MinIO
+        Backend-->>Persister: lineage_record_id,<br/>artifact_id, storage_uri
+        deactivate Backend
+        
+        Persister->>Persister: Build download_url<br/>(presigned MinIO URL)
+        Persister-->>Tool: ArtifactPersistenceResult
+        deactivate Persister
+        
+        Tool->>Tool: Update ToolResult with<br/>lineage_record_id
+    end
+    
+    Tool->>Tool: Emit 'tool.completed' event
+    Tool->>Tool: Stop budget tracking
+    
+    Tool-->>ToolWrapper: ToolResult
+    deactivate Tool
+    
+    ToolWrapper->>ToolWrapper: Validate output schema<br/>(if standard tool)
+    
+    Note over ToolWrapper,Redis: Cache Result
+    ToolWrapper->>ToolWrapper: Normalize result<br/>(model_dump/dict)
+    ToolWrapper->>Redis: cache_result(key, result, ttl)
+    activate Redis
+    Redis->>Redis: Store with TTL
+    Redis-->>ToolWrapper: Success
+    deactivate Redis
+    
+    ToolWrapper-->>FastMCP: ToolResult
+    deactivate ToolWrapper
+    
+    activate FastMCP
+    FastMCP->>FastMCP: Serialize to MCP response
+    FastMCP-->>Middleware: MCP JSON-RPC response
+    deactivate FastMCP
+    
+    Middleware-->>Client: HTTP 200 OK<br/>{result: ToolResult}
+    deactivate Middleware
+    
+    Note over Client,MinIO: Client can now download artifact<br/>using download_url from ToolResult

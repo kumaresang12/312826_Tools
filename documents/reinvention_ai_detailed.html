@@ -1,0 +1,476 @@
+
+<h2 class="sr-only">Final detailed architecture of Reinvention AI Tools Platform with corrected notification flow via HTTP POST to external service and separate Kafka observability</h2>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+/* ── Wrapper ─────────────────────────────────────────── */
+.d{font-family:var(--font-sans),system-ui,sans-serif;padding:18px;background:linear-gradient(150deg,#eef2ff 0%,#f8fafc 50%,#ecfdf5 100%);border-radius:20px}
+/* ── Header ──────────────────────────────────────────── */
+.hdr{text-align:center;padding:6px 0 14px;border-bottom:1px solid rgba(109,40,217,.12);margin-bottom:14px}
+.hdr-title{font-size:19px;font-weight:800;background:linear-gradient(120deg,#3730a3,#6d28d9 40%,#047857);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;letter-spacing:-.01em}
+.hdr-sub{font-size:11px;color:var(--color-text-tertiary);font-weight:500;letter-spacing:.07em;text-transform:uppercase;margin-top:4px}
+/* ── Step strip ──────────────────────────────────────── */
+.steps{display:flex;align-items:center;justify-content:center;padding:10px 16px;background:rgba(255,255,255,.8);border-radius:12px;margin-bottom:16px;border:1px solid rgba(109,40,217,.1);flex-wrap:wrap;gap:2px;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+.step-item{display:flex;flex-direction:column;align-items:center;gap:3px;flex:1;min-width:44px}
+.step-num{width:26px;height:26px;border-radius:50%;background:linear-gradient(135deg,#6d28d9,#7c3aed);color:#fff;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(109,40,217,.38)}
+.step-lbl{font-size:8.5px;color:var(--color-text-tertiary);font-weight:600;text-align:center;white-space:nowrap}
+.step-line{flex:1;height:2px;min-width:8px;max-width:28px;background:linear-gradient(to right,#c4b5fd,#6ee7b7);border-radius:1px;margin-bottom:15px}
+/* ── Zone / namespace ────────────────────────────────── */
+.zone{position:relative;border:1.5px dashed var(--color-border-secondary);border-radius:14px;padding:28px 12px 12px;margin-bottom:10px;background:rgba(255,255,255,.6);box-shadow:0 2px 12px rgba(0,0,0,.04)}
+.zone-lbl{position:absolute;top:-12px;left:14px;font-size:10.5px;font-weight:700;padding:3px 10px;border-radius:8px;background:white;color:var(--color-text-secondary);border:1.5px solid var(--color-border-tertiary);font-family:var(--font-mono);box-shadow:0 1px 5px rgba(0,0,0,.08);display:flex;align-items:center;gap:5px;white-space:nowrap}
+/* ── EKS wrapper ─────────────────────────────────────── */
+.eks-wrap{border:2.5px solid #7c3aed;border-radius:18px;padding:16px 10px 10px;position:relative;margin-bottom:12px;background:rgba(237,233,254,.1);box-shadow:0 6px 30px rgba(109,40,217,.12),inset 0 1px 0 rgba(255,255,255,.6)}
+.eks-lbl{position:absolute;top:-15px;left:16px;font-size:13px;font-weight:800;padding:3px 16px;border-radius:10px;background:linear-gradient(135deg,#fff,#ede9fe);color:#3730a3;border:2.5px solid #7c3aed;box-shadow:0 3px 12px rgba(109,40,217,.22);display:flex;align-items:center;gap:6px}
+/* ── Phase header (section dividers) ─────────────────── */
+.ph{display:flex;align-items:center;gap:10px;padding:10px 4px 6px;margin:2px 0}
+.ph-line{flex:1;height:1px;background:linear-gradient(to right,transparent,rgba(109,40,217,.18))}
+.ph-text{font-size:10px;font-weight:800;color:#6d28d9;text-transform:uppercase;letter-spacing:.08em;white-space:nowrap;padding:3px 10px;background:rgba(109,40,217,.07);border-radius:6px}
+/* ── Flow connector (between major sections) ─────────── */
+.fc-wrap{display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 0}
+.fc-line{width:2px;height:10px;background:linear-gradient(to bottom,#a78bfa,#6ee7b7)}
+.fc-badge{width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,#d97706,#f59e0b);color:#fff;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(217,119,6,.4)}
+.fc-label{font-size:9.5px;font-weight:600;color:var(--color-text-secondary);white-space:nowrap}
+/* ── Split 2-col ─────────────────────────────────────── */
+.split{display:flex;gap:8px;flex-wrap:wrap}
+.split>*{flex:1;min-width:120px}
+/* ── Cards ───────────────────────────────────────────── */
+.g{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.c{padding:10px 12px;border-radius:11px;text-align:center;font-size:11px;line-height:1.4;flex:1;min-width:80px;max-width:220px;transition:transform .15s,box-shadow .15s;box-shadow:0 2px 10px rgba(0,0,0,.07);border-width:1.5px;border-style:solid}
+.c:hover{transform:translateY(-3px);box-shadow:0 8px 22px rgba(0,0,0,.14)}
+.c .n{font-weight:800;font-size:12.5px;white-space:nowrap}
+.c .s{font-size:10px;opacity:.82;margin-top:3px;line-height:1.35}
+/* ── Inline step badge ───────────────────────────────── */
+.sb{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:linear-gradient(135deg,#d97706,#f59e0b);color:#fff;font-size:10px;font-weight:700;flex-shrink:0;box-shadow:0 2px 7px rgba(217,119,6,.38)}
+/* ── Tags ────────────────────────────────────────────── */
+.tag{display:inline-block;font-size:9px;padding:2px 7px;border-radius:6px;font-weight:700;letter-spacing:.02em}
+.tag-primary{background:linear-gradient(135deg,#ea580c,#f97316);color:#fff;box-shadow:0 1px 4px rgba(234,88,12,.35)}
+.tag-idem{background:linear-gradient(135deg,#b91c1c,#ef4444);color:#fff}
+.tag-ff{background:linear-gradient(135deg,#065f46,#059669);color:#a7f3d0}
+.tag-obs{background:linear-gradient(135deg,#374151,#6b7280);color:#e5e7eb}
+/* ── Callouts ────────────────────────────────────────── */
+.callout{border-radius:11px;padding:9px 13px;margin:6px 4px;display:flex;align-items:flex-start;gap:9px;font-size:10.5px;color:var(--color-text-secondary);line-height:1.45}
+.callout b{font-weight:700}
+.callout-idem{border:1.5px solid #fca5a5;background:linear-gradient(135deg,rgba(254,242,242,.6),rgba(255,248,248,.3))}
+.callout-notif{border:1.5px solid #6ee7b7;background:linear-gradient(135deg,rgba(209,250,229,.5),rgba(236,253,245,.3))}
+/* ── Pipeline row ────────────────────────────────────── */
+.pipe{display:flex;align-items:center;gap:6px;justify-content:center;flex-wrap:wrap;padding:6px 0}
+.pipe .arr{font-size:18px;color:#8b5cf6;flex-shrink:0;font-weight:700;line-height:1}
+/* ── Cache miss bar ──────────────────────────────────── */
+.cache-bar{text-align:center;font-size:10px;color:var(--color-text-tertiary);padding:5px 0;border-top:1px dashed var(--color-border-tertiary);margin:4px 20px;font-style:italic;font-weight:600}
+/* ── Divider ─────────────────────────────────────────── */
+.dv{height:1px;background:linear-gradient(to right,transparent,var(--color-border-secondary),transparent);margin:8px 12px}
+/* ── Color legend ────────────────────────────────────── */
+.legend{border-radius:12px;padding:10px 14px;background:rgba(255,255,255,.55);border:1px solid rgba(0,0,0,.07);margin-top:10px;box-shadow:0 2px 8px rgba(0,0,0,.03)}
+.legend-title{font-size:10px;font-weight:800;color:var(--color-text-tertiary);text-transform:uppercase;letter-spacing:.07em;margin-bottom:7px}
+.legend-grid{display:flex;flex-wrap:wrap;gap:5px}
+.legend-item{display:flex;align-items:center;gap:5px;font-size:9.5px;font-weight:600;padding:3px 9px;border-radius:7px;border-width:1.5px;border-style:solid}
+.legend-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;opacity:.8}
+/* ── Color classes ───────────────────────────────────── */
+.cl{background:linear-gradient(135deg,#dbeafe,#eff6ff);color:#1e40af;border-color:#93c5fd}
+.ig{background:linear-gradient(135deg,#dcfce7,#f0fdf4);color:#166534;border-color:#86efac}
+.ap{background:linear-gradient(135deg,#ede9fe,#f5f3ff);color:#4c1d95;border-color:#c4b5fd}
+.au{background:linear-gradient(135deg,#fce7f3,#fdf2f8);color:#831843;border-color:#f9a8d4}
+.lm{background:linear-gradient(135deg,#fef3c7,#fffbeb);color:#78350f;border-color:#fcd34d}
+.db{background:linear-gradient(135deg,#dbeafe,#eff6ff);color:#1e3a8a;border-color:#bfdbfe}
+.st{background:linear-gradient(135deg,#d1fae5,#ecfdf5);color:#064e3b;border-color:#6ee7b7}
+.ch{background:linear-gradient(135deg,#fee2e2,#fff1f2);color:#7f1d1d;border-color:#fca5a5}
+.ev{background:linear-gradient(135deg,#f3f4f6,#f9fafb);color:#1f2937;border-color:#d1d5db}
+.nt{background:linear-gradient(135deg,#d1fae5,#ecfdf5);color:#022c22;border-color:#34d399}
+.ci{background:linear-gradient(135deg,#ede9fe,#f5f3ff);color:#2e1065;border-color:#a78bfa}
+.ex{background:linear-gradient(135deg,#f3f4f6,#f9fafb);color:#111827;border-color:#e5e7eb}
+.km{background:linear-gradient(135deg,#fef3c7,#fffbeb);color:#78350f;border-color:#f59e0b}
+.cv{background:linear-gradient(135deg,#dbeafe,#eff6ff);color:#1e40af;border-color:#93c5fd}
+.en{background:linear-gradient(135deg,#d1fae5,#ecfdf5);color:#022c22;border-color:#6ee7b7}
+@media(prefers-color-scheme:dark){
+  .d{background:linear-gradient(150deg,#0f0f2e 0%,#1a1a2e 50%,#0a1f14 100%)}
+  .zone{background:rgba(255,255,255,.03)}
+  .zone-lbl{background:#1e1e2e;border-color:#374151}
+  .eks-wrap{background:rgba(109,40,217,.07)}
+  .eks-lbl{background:linear-gradient(135deg,#1e1e2e,#2e1065);color:#c4b5fd}
+  .steps{background:rgba(255,255,255,.05)}
+  .legend{background:rgba(255,255,255,.04)}
+  .ph-text{color:#a78bfa;background:rgba(167,139,250,.1)}
+  .cl{background:linear-gradient(135deg,#1e3a8a,#1e40af);color:#bfdbfe;border-color:#3b82f6}
+  .ig{background:linear-gradient(135deg,#14532d,#166534);color:#bbf7d0;border-color:#22c55e}
+  .ap{background:linear-gradient(135deg,#2e1065,#3b0764);color:#e9d5ff;border-color:#7c3aed}
+  .au{background:linear-gradient(135deg,#500724,#831843);color:#fbcfe8;border-color:#ec4899}
+  .lm{background:linear-gradient(135deg,#451a03,#78350f);color:#fde68a;border-color:#d97706}
+  .db{background:linear-gradient(135deg,#1e3a8a,#1e40af);color:#bfdbfe;border-color:#3b82f6}
+  .st{background:linear-gradient(135deg,#022c22,#064e3b);color:#a7f3d0;border-color:#10b981}
+  .ch{background:linear-gradient(135deg,#450a0a,#7f1d1d);color:#fecaca;border-color:#ef4444}
+  .ev{background:linear-gradient(135deg,#111827,#1f2937);color:#f9fafb;border-color:#4b5563}
+  .nt{background:linear-gradient(135deg,#022c22,#064e3b);color:#a7f3d0;border-color:#10b981}
+  .ci{background:linear-gradient(135deg,#2e1065,#3b0764);color:#e9d5ff;border-color:#7c3aed}
+  .ex{background:linear-gradient(135deg,#111827,#1f2937);color:#f9fafb;border-color:#4b5563}
+  .km{background:linear-gradient(135deg,#451a03,#78350f);color:#fde68a;border-color:#d97706}
+  .cv{background:linear-gradient(135deg,#1e3a8a,#1e40af);color:#bfdbfe;border-color:#3b82f6}
+  .en{background:linear-gradient(135deg,#022c22,#064e3b);color:#a7f3d0;border-color:#10b981}
+  .callout-idem{border-color:#ef4444;background:linear-gradient(135deg,rgba(127,29,29,.3),rgba(69,10,10,.2))}
+  .callout-notif{border-color:#10b981;background:linear-gradient(135deg,rgba(2,44,34,.3),rgba(6,78,59,.2))}
+  .pipe .arr{color:#7c3aed}
+}
+.ns{position:relative;border:1.5px dashed var(--color-border-secondary);border-radius:13px;padding:28px 10px 10px;margin-bottom:7px;background:rgba(255,255,255,.55);box-shadow:0 2px 10px rgba(0,0,0,.04)}
+.ns-tag{position:absolute;top:-10px;left:12px;font-size:10px;font-weight:600;padding:2px 9px;border-radius:6px;background:linear-gradient(135deg,#fff,#f4f6fb);color:var(--color-text-secondary);border:1.5px solid var(--color-border-tertiary);font-family:var(--font-mono);box-shadow:0 1px 4px rgba(0,0,0,.07)}
+.g{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+.c{padding:9px 11px;border-radius:10px;text-align:center;font-size:11px;line-height:1.35;flex:1;min-width:70px;max-width:200px;transition:transform .15s ease,box-shadow .15s ease;box-shadow:0 2px 8px rgba(0,0,0,.07);border-width:1.5px;border-style:solid}
+.c:hover{transform:translateY(-3px);box-shadow:0 7px 18px rgba(0,0,0,.13)}
+.c .n{font-weight:700;font-size:12px;white-space:nowrap}
+.c .s{font-size:10px;opacity:.78;margin-top:2px;line-height:1.3}
+.cn{display:flex;flex-direction:column;align-items:center;padding:2px 0;gap:1px}
+.cn .ln{width:2px;height:10px;background:linear-gradient(to bottom,var(--color-border-secondary),transparent)}
+.sb{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:linear-gradient(135deg,#E65100,#FF7043);color:#fff;font-size:10px;font-weight:700;flex-shrink:0;box-shadow:0 2px 7px rgba(230,81,0,.38)}
+.sr{display:flex;align-items:center;gap:4px;font-size:10.5px;font-weight:500;color:var(--color-text-secondary);justify-content:center;padding:3px 0}
+.fl{display:flex;gap:5px;justify-content:center;flex-wrap:wrap;padding:4px 0}
+.fc{display:flex;flex-direction:column;align-items:center;gap:2px;flex:1;min-width:75px;max-width:148px}
+.dv{height:1px;background:linear-gradient(to right,transparent,var(--color-border-tertiary),transparent);margin:5px 12px}
+.eks-wrap{border:2px solid #AFA9EC;border-radius:16px;padding:12px 8px 8px;position:relative;margin-bottom:7px;background:rgba(238,237,254,.12);box-shadow:0 4px 22px rgba(63,55,185,.1),inset 0 1px 0 rgba(255,255,255,.5)}
+.eks-label{position:absolute;top:-12px;left:14px;font-size:12px;font-weight:700;padding:2px 13px;border-radius:8px;background:linear-gradient(135deg,#fff,#eeedfe);color:var(--color-text-primary);border:2px solid #AFA9EC;box-shadow:0 2px 8px rgba(63,55,185,.15)}
+.tag{display:inline-block;font-size:9px;padding:1px 6px;border-radius:5px;font-weight:700;letter-spacing:.02em}
+.tag-primary{background:linear-gradient(135deg,#E65100,#FF7043);color:#fff;box-shadow:0 1px 4px rgba(230,81,0,.3)}
+.tag-idem{background:linear-gradient(135deg,#B71C1C,#E53935);color:#fff;box-shadow:0 1px 4px rgba(183,28,28,.3)}
+.tag-ff{background:linear-gradient(135deg,#085041,#0c7a5e);color:#9FE1CB}
+.tag-obs{background:linear-gradient(135deg,#444441,#6b6a65);color:#D3D1C7}
+.callout{border-radius:10px;padding:8px 12px;margin:5px 8px;display:flex;align-items:flex-start;gap:8px;font-size:10px;color:var(--color-text-secondary);line-height:1.4}
+.callout b{font-weight:700}
+.callout-idem{border:1.5px solid #F09595;background:linear-gradient(135deg,rgba(252,235,235,.4),rgba(255,248,248,.2))}
+.callout-notif{border:1.5px solid #9FE1CB;background:linear-gradient(135deg,rgba(225,245,238,.4),rgba(240,255,248,.2))}
+.cache-miss-bar{text-align:center;font-size:9.5px;color:var(--color-text-tertiary);padding:3px 0;border-top:1px dashed var(--color-border-tertiary);margin:3px 16px;font-style:italic}
+.pipe{display:flex;align-items:center;gap:6px;justify-content:center;flex-wrap:wrap;padding:4px 0}
+.pipe .arr{font-size:15px;color:#7c6ea0;flex-shrink:0;font-weight:700}
+.cl{background:linear-gradient(135deg,#E6F1FB,#dbeafe);color:#0C447C;border-color:#85B7EB}
+.ig{background:linear-gradient(135deg,#EAF3DE,#dcfce7);color:#27500A;border-color:#97C459}
+.ap{background:linear-gradient(135deg,#EEEDFE,#ede9fe);color:#3C3489;border-color:#AFA9EC}
+.au{background:linear-gradient(135deg,#FBEAF0,#fce7f3);color:#72243E;border-color:#ED93B1}
+.lm{background:linear-gradient(135deg,#FAEEDA,#fef3c7);color:#633806;border-color:#FAC775}
+.db{background:linear-gradient(135deg,#E6F1FB,#dbeafe);color:#0C447C;border-color:#B5D4F4}
+.st{background:linear-gradient(135deg,#E1F5EE,#d1fae5);color:#085041;border-color:#5DCAA5}
+.ch{background:linear-gradient(135deg,#FCEBEB,#fee2e2);color:#791F1F;border-color:#F09595}
+.ev{background:linear-gradient(135deg,#F1EFE8,#f5f5f4);color:#444441;border-color:#B4B2A9}
+.nt{background:linear-gradient(135deg,#E1F5EE,#d1fae5);color:#04342C;border-color:#9FE1CB}
+.ci{background:linear-gradient(135deg,#EEEDFE,#ede9fe);color:#26215C;border-color:#CECBF6}
+.ex{background:linear-gradient(135deg,#F1EFE8,#f5f5f4);color:#2C2C2A;border-color:#D3D1C7}
+.km{background:linear-gradient(135deg,#FAEEDA,#fef3c7);color:#633806;border-color:#EF9F27}
+.cv{background:linear-gradient(135deg,#E6F1FB,#dbeafe);color:#0C447C;border-color:#85B7EB}
+.en{background:linear-gradient(135deg,#E1F5EE,#d1fae5);color:#04342C;border-color:#5DCAA5}
+@media(prefers-color-scheme:dark){
+.d{background:linear-gradient(140deg,#0f172a 0%,#1a1a2e 45%,#0f2a1e 100%)}
+.ns{background:rgba(255,255,255,.03)}
+.ns-tag{background:linear-gradient(135deg,#1e1e2e,#252535)}
+.eks-wrap{background:rgba(38,33,92,.2);box-shadow:0 4px 22px rgba(63,55,185,.2)}
+.eks-label{background:linear-gradient(135deg,#1e1e2e,#26215C)}
+.cl{background:linear-gradient(135deg,#042C53,#0a3a6e);color:#B5D4F4;border-color:#185FA5}
+.ig{background:linear-gradient(135deg,#173404,#1e4a07);color:#C0DD97;border-color:#3B6D11}
+.ap{background:linear-gradient(135deg,#26215C,#312870);color:#CECBF6;border-color:#534AB7}
+.au{background:linear-gradient(135deg,#4B1528,#601c33);color:#F4C0D1;border-color:#993556}
+.lm{background:linear-gradient(135deg,#412402,#5a3203);color:#FAC775;border-color:#854F0B}
+.db{background:linear-gradient(135deg,#042C53,#0a3a6e);color:#B5D4F4;border-color:#185FA5}
+.st{background:linear-gradient(135deg,#04342C,#065040);color:#9FE1CB;border-color:#0F6E56}
+.ch{background:linear-gradient(135deg,#501313,#6b1a1a);color:#F7C1C1;border-color:#A32D2D}
+.ev{background:linear-gradient(135deg,#2C2C2A,#3a3a38);color:#D3D1C7;border-color:#5F5E5A}
+.nt{background:linear-gradient(135deg,#04342C,#065040);color:#9FE1CB;border-color:#0F6E56}
+.ci{background:linear-gradient(135deg,#26215C,#312870);color:#CECBF6;border-color:#534AB7}
+.ex{background:linear-gradient(135deg,#2C2C2A,#3a3a38);color:#D3D1C7;border-color:#5F5E5A}
+.km{background:linear-gradient(135deg,#412402,#5a3203);color:#FAC775;border-color:#854F0B}
+.cv{background:linear-gradient(135deg,#042C53,#0a3a6e);color:#B5D4F4;border-color:#185FA5}
+.en{background:linear-gradient(135deg,#04342C,#065040);color:#9FE1CB;border-color:#0F6E56}
+.callout-idem{border-color:#A32D2D;background:linear-gradient(135deg,rgba(80,19,19,.28),rgba(107,26,26,.1))}
+.callout-notif{border-color:#0F6E56;background:linear-gradient(135deg,rgba(4,52,44,.28),rgba(6,80,64,.1))}
+.tag-ff{background:linear-gradient(135deg,#0F6E56,#12916e);color:#9FE1CB}
+.tag-obs{background:linear-gradient(135deg,#5F5E5A,#7a7975);color:#D3D1C7}
+.pipe .arr{color:#9ca3af}
+}
+</style>
+<div class="d">
+
+<!-- ═══ HEADER ══════════════════════════════════════════════ -->
+<div class="hdr">
+  <div class="hdr-title">Reinvention AI · Tools Platform</div>
+  <div class="hdr-sub">Detailed Architecture · All Namespaces &amp; Flows</div>
+</div>
+
+<!-- ═══ 8-STEP FLOW STRIP ════════════════════════════════════ -->
+<div class="steps">
+  <div class="step-item"><div class="step-num">1</div><div class="step-lbl">HTTPS</div></div>
+  <div class="step-line"></div>
+  <div class="step-item"><div class="step-num">2</div><div class="step-lbl">Route</div></div>
+  <div class="step-line"></div>
+  <div class="step-item"><div class="step-num">3</div><div class="step-lbl">Auth</div></div>
+  <div class="step-line"></div>
+  <div class="step-item"><div class="step-num">4</div><div class="step-lbl">Cache</div></div>
+  <div class="step-line"></div>
+  <div class="step-item"><div class="step-num">5</div><div class="step-lbl">Call AI</div></div>
+  <div class="step-line"></div>
+  <div class="step-item"><div class="step-num">6</div><div class="step-lbl">Upload</div></div>
+  <div class="step-line"></div>
+  <div class="step-item"><div class="step-num">7</div><div class="step-lbl">Persist</div></div>
+  <div class="step-line"></div>
+  <div class="step-item"><div class="step-num">8</div><div class="step-lbl">Notify</div></div>
+</div>
+
+<!-- ═══ ZONE 1 · EXTERNAL CLIENTS ═══════════════════════════ -->
+<div class="zone">
+  <div class="zone-lbl"><i class="ti ti-world" aria-hidden="true"></i> External Clients</div>
+  <div class="g">
+    <div class="c cl"><div class="n"><i class="ti ti-browser" aria-hidden="true" style="font-size:12px"></i> Canvas web</div><div class="s">React · Keycloak JWT session</div></div>
+    <div class="c cl"><div class="n"><i class="ti ti-user" aria-hidden="true" style="font-size:12px"></i> Admin / API</div><div class="s">curl · Bearer JWT</div></div>
+    <div class="c ex" style="opacity:.65"><div class="n"><i class="ti ti-plug" aria-hidden="true" style="font-size:12px"></i> MCP inspector</div><div class="s">Local dev · stdio</div></div>
+  </div>
+</div>
+
+<!-- connector 1 -->
+<div class="fc-wrap">
+  <div class="fc-line"></div>
+  <div class="fc-badge">1</div>
+  <div class="fc-label">HTTPS request</div>
+  <div class="fc-line"></div>
+</div>
+
+<!-- ═══ ZONE 2 · AWS EKS CLUSTER ════════════════════════════ -->
+<div class="eks-wrap">
+  <div class="eks-lbl"><i class="ti ti-cloud" aria-hidden="true" style="font-size:14px"></i> AWS · EKS Cluster</div>
+
+  <!-- ─── PHASE · INGRESS & ROUTING ─────────────────────── -->
+  <div class="ph">
+    <div class="ph-line"></div>
+    <div class="ph-text">Ingress &amp; Routing</div>
+    <div class="ph-line" style="background:linear-gradient(to left,transparent,rgba(109,40,217,.18))"></div>
+  </div>
+
+  <div class="zone" style="border-color:#a78bfa">
+    <div class="zone-lbl" style="color:#4c1d95;border-color:#a78bfa">tools namespace <span style="opacity:.5;font-size:9px">this repo</span></div>
+
+    <div class="g" style="margin-bottom:10px">
+      <div class="c ig" style="max-width:360px">
+        <div class="n"><i class="ti ti-shield-check" aria-hidden="true" style="font-size:12px"></i> NGINX Ingress</div>
+        <div class="s">/riai/tools-mcp/* → MCP &nbsp;·&nbsp; /riai/tools/* → API<br>Rate-limit 100 rps &nbsp;·&nbsp; TLS termination</div>
+      </div>
+    </div>
+
+    <!-- connector 2 -->
+    <div class="fc-wrap">
+      <div class="fc-line"></div>
+      <div class="fc-badge">2</div>
+      <div class="fc-label">Route to MCP</div>
+      <div class="fc-line"></div>
+    </div>
+
+    <!-- MCP server + tools-api side by side -->
+    <div class="split" style="align-items:stretch">
+      <div class="c ap" style="max-width:none">
+        <div class="n"><i class="ti ti-tool" aria-hidden="true" style="font-size:12px"></i> tools-mcp-server <span class="tag tag-primary" style="margin-left:4px">primary</span></div>
+        <div class="s">FastMCP + Node.js + pptxgenjs<br>JSON-RPC 2.0 · runs all JTBD tools<br>Checks Redis idempotency before exec<br>Contains <b>Notification Publisher</b> module<br>Uploads to MinIO · calls Backend API</div>
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0 4px;flex:0 0 auto">
+        <span class="sb" style="font-size:9px">7</span>
+        <span style="font-size:20px;color:#a78bfa;font-weight:700;line-height:1">→</span>
+        <span style="font-size:8.5px;color:var(--color-text-tertiary);font-weight:600">persist</span>
+      </div>
+      <div class="c ap" style="max-width:none">
+        <div class="n"><i class="ti ti-server" aria-hidden="true" style="font-size:12px"></i> tools-api</div>
+        <div class="s">FastAPI + Uvicorn<br>Artifact CRUD + versioning + search<br>Tool registry · tenant settings · lineage<br>Keycloak JWT middleware<br>Emits observability events → Kafka</div>
+      </div>
+    </div>
+
+    <!-- config items -->
+    <div class="g" style="margin-top:8px">
+      <div class="c km" style="opacity:.75;max-width:200px"><div class="n"><i class="ti ti-settings" aria-hidden="true" style="font-size:12px"></i> ConfigMap + Secret</div><div class="s">tools-config / tools-secrets · envsubst from SSM</div></div>
+      <div class="c km" style="opacity:.75;max-width:160px"><div class="n"><i class="ti ti-arrows-shuffle" aria-hidden="true" style="font-size:12px"></i> ExternalName</div><div class="s">minio · redis DNS aliases</div></div>
+    </div>
+  </div>
+
+  <!-- ─── PHASE · AUTH & CACHE GATE ─────────────────────── -->
+  <div class="ph">
+    <div class="ph-line"></div>
+    <div class="ph-text">Auth &amp; Cache Gate</div>
+    <div class="ph-line" style="background:linear-gradient(to left,transparent,rgba(109,40,217,.18))"></div>
+  </div>
+
+  <div class="split">
+    <!-- Step 3: Auth -->
+    <div>
+      <div class="fc-wrap">
+        <div class="fc-line"></div>
+        <div class="fc-badge">3</div>
+        <div class="fc-label">Verify JWT</div>
+        <div class="fc-line"></div>
+      </div>
+      <div class="zone" style="margin-bottom:0">
+        <div class="zone-lbl">keycloak</div>
+        <div class="c au" style="max-width:100%">
+          <div class="n"><i class="ti ti-lock" aria-hidden="true" style="font-size:12px"></i> Keycloak</div>
+          <div class="s">OIDC + RS256 JWT · JWKS endpoint<br>Token exchange (OBO) · roles + tenant_id</div>
+        </div>
+      </div>
+    </div>
+    <!-- Step 4: Cache -->
+    <div>
+      <div class="fc-wrap">
+        <div class="fc-line"></div>
+        <div class="fc-badge">4</div>
+        <div class="fc-label">Check idempotency</div>
+        <div class="fc-line"></div>
+      </div>
+      <div class="zone" style="border-color:#fca5a5;margin-bottom:0">
+        <div class="zone-lbl" style="border-color:#fca5a5;color:#7f1d1d">reinvention-infra <span class="tag tag-idem" style="margin-left:3px">idem</span></div>
+        <div class="c ch" style="max-width:100%">
+          <div class="n"><i class="ti ti-bolt" aria-hidden="true" style="font-size:12px"></i> Redis 7 · idempotency gate</div>
+          <div class="s">Lookup key (1h TTL) · cache hit → skip 5–8<br>Also: JWKS cache · tool registry hot cache</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="callout callout-idem" style="margin-top:8px">
+    <i class="ti ti-refresh" aria-hidden="true" style="font-size:15px;color:#b91c1c;flex-shrink:0;margin-top:1px"></i>
+    <div><b>Step 4 gate:</b> Cache hit → cached result returned immediately, steps 5–8 skipped. Cache miss → full pipeline executes.</div>
+  </div>
+  <div class="cache-bar">↓ &nbsp; Cache miss — execute steps 5 – 8 &nbsp; ↓</div>
+
+  <!-- ─── PHASE · EXECUTION ──────────────────────────────── -->
+  <div class="ph">
+    <div class="ph-line"></div>
+    <div class="ph-text">Execution (cache miss only)</div>
+    <div class="ph-line" style="background:linear-gradient(to left,transparent,rgba(109,40,217,.18))"></div>
+  </div>
+
+  <div class="split">
+    <!-- Step 5: AI -->
+    <div>
+      <div class="fc-wrap">
+        <div class="fc-line"></div>
+        <div class="fc-badge">5</div>
+        <div class="fc-label">Call AI</div>
+        <div class="fc-line"></div>
+      </div>
+      <div class="zone" style="margin-bottom:0">
+        <div class="zone-lbl">litellm</div>
+        <div class="c lm" style="max-width:100%">
+          <div class="n"><i class="ti ti-brain" aria-hidden="true" style="font-size:12px"></i> LiteLLM proxy</div>
+          <div class="s">OpenAI-compatible + Anthropic passthrough<br>Tenant quotas + budgets</div>
+        </div>
+      </div>
+    </div>
+    <!-- Step 6: Upload -->
+    <div>
+      <div class="fc-wrap">
+        <div class="fc-line"></div>
+        <div class="fc-badge">6</div>
+        <div class="fc-label">Upload artifact</div>
+        <div class="fc-line"></div>
+      </div>
+      <div class="zone" style="margin-bottom:0">
+        <div class="zone-lbl">reinvention-infra</div>
+        <div class="c st" style="max-width:100%">
+          <div class="n"><i class="ti ti-bucket" aria-hidden="true" style="font-size:12px"></i> MinIO</div>
+          <div class="s">S3-compatible · artifacts-us-east<br>Temp + versioned artifacts · presigned URLs</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ─── PHASE · OUTPUT — TWO PARALLEL PATHS ───────────── -->
+  <div class="ph">
+    <div class="ph-line"></div>
+    <div class="ph-text">Output — Two Parallel Paths</div>
+    <div class="ph-line" style="background:linear-gradient(to left,transparent,rgba(109,40,217,.18))"></div>
+  </div>
+
+  <div class="split" style="align-items:stretch">
+    <!-- PATH A: NOTIFICATION -->
+    <div class="zone" style="border-color:#6ee7b7;margin-bottom:0">
+      <div class="zone-lbl" style="border-color:#6ee7b7;color:#064e3b">
+        Path A · User notification <span class="tag tag-ff" style="margin-left:4px">fire-and-forget</span>
+      </div>
+      <div class="pipe">
+        <div class="c ap" style="max-width:100px;flex:0 0 auto"><div class="n">MCP server</div><div class="s">emit_tool_<br>completed()</div></div>
+        <div class="arr">→</div>
+        <div class="c nt" style="max-width:120px;flex:0 0 auto"><div class="n">Notif publisher</div><div class="s">schedule_notification<br>_build_payload()</div></div>
+        <div class="arr">→</div>
+        <div class="c en" style="max-width:120px;flex:0 0 auto"><div class="n"><i class="ti ti-external-link" aria-hidden="true" style="font-size:11px"></i> External notif svc</div><div class="s">HTTP POST /api/v1<br>/notifications/publish<br><i style="font-size:9px;opacity:.6">not in this repo</i></div></div>
+        <div class="arr">→</div>
+        <div style="text-align:center;font-size:10px;color:var(--color-text-secondary);flex:0 0 auto;line-height:1.4"><i class="ti ti-wifi" aria-hidden="true" style="font-size:16px;display:block;margin:0 auto 2px"></i>WebSocket<br>→ Canvas</div>
+      </div>
+      <div class="callout callout-notif" style="margin-top:4px">
+        <i class="ti ti-info-circle" aria-hidden="true" style="font-size:14px;color:#059669;flex-shrink:0;margin-top:1px"></i>
+        <div>Gated by <b>notify_on_completion == true</b> AND <b>auth_user exists</b>. No Kafka, no Postgres in this path.</div>
+      </div>
+    </div>
+    <!-- PATH B: OBSERVABILITY -->
+    <div class="zone" style="border-color:#d1d5db;margin-bottom:0">
+      <div class="zone-lbl" style="border-color:#d1d5db">
+        Path B · Observability <span class="tag tag-obs" style="margin-left:4px">system telemetry</span>
+      </div>
+      <div class="pipe">
+        <div class="c ap" style="max-width:110px;flex:0 0 auto"><div class="n">Backend API</div><div class="s">Emits events<br>after persist</div></div>
+        <div class="arr">→</div>
+        <div class="c ev" style="max-width:170px;flex:0 0 auto"><div class="n"><i class="ti ti-broadcast" aria-hidden="true" style="font-size:12px"></i> Apache Kafka</div><div class="s">Topic: <b>tools</b> · CloudEvents<br>tool.invoked · completed · failed<br>llm.usage.recorded</div></div>
+      </div>
+      <div style="font-size:10px;color:var(--color-text-tertiary);text-align:center;padding:6px 4px;font-style:italic">Independent from notifications — for dashboards, auditing &amp; analytics</div>
+    </div>
+  </div>
+
+  <!-- ─── PHASE · CANVAS LAYER ───────────────────────────── -->
+  <div class="ph">
+    <div class="ph-line"></div>
+    <div class="ph-text">Canvas Layer</div>
+    <div class="ph-line" style="background:linear-gradient(to left,transparent,rgba(109,40,217,.18))"></div>
+  </div>
+
+  <div class="zone" style="margin-bottom:6px">
+    <div class="zone-lbl">canvas</div>
+    <div class="c cv" style="max-width:100%">
+      <div class="n"><i class="ti ti-palette" aria-hidden="true" style="font-size:12px"></i> Canvas backend</div>
+      <div class="s">FastAPI + WebSocket · orchestrates user sessions · invokes tools on behalf of users · streams results to UI</div>
+    </div>
+  </div>
+
+  <div class="dv"></div>
+  <div class="g">
+    <div class="c db" style="max-width:380px">
+      <div class="n"><i class="ti ti-database" aria-hidden="true" style="font-size:12px"></i> Aurora PostgreSQL</div>
+      <div class="s">AWS RDS managed · tool_registry, artifacts, artifact_versions, lineage_records, tenant_settings</div>
+    </div>
+  </div>
+
+</div><!-- /eks-wrap -->
+
+<!-- ═══ ZONE 3 · EXTERNAL LLM PROVIDERS ════════════════════ -->
+<div class="zone">
+  <div class="zone-lbl"><i class="ti ti-brain" aria-hidden="true"></i> External LLM Providers</div>
+  <div class="g">
+    <div class="c ex"><div class="n"><i class="ti ti-cloud" aria-hidden="true" style="font-size:12px"></i> Azure OpenAI</div><div class="s">GPT-4 / GPT-5 family</div></div>
+    <div class="c ex"><div class="n"><i class="ti ti-sparkles" aria-hidden="true" style="font-size:12px"></i> Anthropic API</div><div class="s">Claude Sonnet 4.6 · native PPTX / DOCX</div></div>
+  </div>
+</div>
+
+<!-- ═══ ZONE 4 · CI / CD + SECRETS ════════════════════════ -->
+<div class="zone" style="opacity:.82">
+  <div class="zone-lbl"><i class="ti ti-rocket" aria-hidden="true"></i> CI / CD + Secrets</div>
+  <div class="g">
+    <div class="c ci"><div class="n"><i class="ti ti-brand-github" aria-hidden="true" style="font-size:12px"></i> GitHub</div><div class="s">312826_Tools repo</div></div>
+    <div class="c ci"><div class="n"><i class="ti ti-settings" aria-hidden="true" style="font-size:12px"></i> GitHub Actions</div><div class="s">Docker buildx + kustomize</div></div>
+    <div class="c ci"><div class="n"><i class="ti ti-box" aria-hidden="true" style="font-size:12px"></i> ECR</div><div class="s">tools-api · tools-mcp</div></div>
+    <div class="c ci"><div class="n"><i class="ti ti-key" aria-hidden="true" style="font-size:12px"></i> AWS SSM</div><div class="s">DB · MinIO · LLM · HMAC</div></div>
+  </div>
+</div>
+
+<!-- ═══ COLOR LEGEND ════════════════════════════════════════ -->
+<div class="legend">
+  <div class="legend-title">Color Legend</div>
+  <div class="legend-grid">
+    <span class="legend-item cl"><span class="legend-dot" style="background:#1e40af"></span>Client / UI</span>
+    <span class="legend-item ig"><span class="legend-dot" style="background:#166534"></span>Ingress / Gateway</span>
+    <span class="legend-item ap"><span class="legend-dot" style="background:#4c1d95"></span>App Services</span>
+    <span class="legend-item au"><span class="legend-dot" style="background:#831843"></span>Auth</span>
+    <span class="legend-item lm"><span class="legend-dot" style="background:#78350f"></span>AI / LLM</span>
+    <span class="legend-item st"><span class="legend-dot" style="background:#064e3b"></span>Storage</span>
+    <span class="legend-item ch"><span class="legend-dot" style="background:#7f1d1d"></span>Cache</span>
+    <span class="legend-item ev"><span class="legend-dot" style="background:#374151"></span>Event Stream</span>
+    <span class="legend-item nt"><span class="legend-dot" style="background:#022c22"></span>Notification</span>
+    <span class="legend-item ci"><span class="legend-dot" style="background:#2e1065"></span>CI / CD</span>
+    <span class="legend-item db"><span class="legend-dot" style="background:#1e3a8a"></span>Database</span>
+    <span class="legend-item km"><span class="legend-dot" style="background:#78350f"></span>Config / Secrets</span>
+  </div>
+</div>
+
+</div>
+

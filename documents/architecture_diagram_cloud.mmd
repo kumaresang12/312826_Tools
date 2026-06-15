@@ -1,0 +1,131 @@
+---
+title: Reinvention AI - Tools Platform - Executive Overview
+---
+flowchart TB
+
+    %% ====================================================================
+    %% EXECUTIVE OVERVIEW
+    %% A high-level, presentation-ready view of the Tools Platform.
+    %% See architecture_diagram.mmd for the full detailed version.
+    %% ====================================================================
+
+    %% --- External entry points ---
+    Users["👥 Users<br/><b>Canvas Web · VS Code · Admins</b><br/>HTTPS + Keycloak JWT"]
+
+    %% --- Edge ---
+    Ingress["🚪 NGINX Ingress<br/><b>Edge Routing + TLS</b><br/>/riai/tools-mcp/* → MCP<br/>/riai/tools/* → API"]
+
+    %% --- Core application services (on EKS) ---
+    subgraph CORE["⚙️ EKS - Tools Platform (this repo)"]
+        direction LR
+        MCP["🛠️ MCP Server<br/><b>PRIMARY ENTRY · TOOL EXECUTOR</b><br/>FastMCP + Node.js<br/>Runs all JTBD tools<br/>Idempotent · stateless"]
+        API["⚡ Backend API<br/><b>PERSISTENCE + ADMIN</b><br/>FastAPI<br/>Artifacts · Lineage · Tenants<br/>Called by MCP for persist"]
+    end
+
+    %% --- Identity ---
+    Auth["🔐 Keycloak<br/><b>IDENTITY</b><br/>OIDC + JWKS<br/>RS256 JWT verification"]
+
+    %% --- AI layer ---
+    subgraph AI["🤖 AI Layer"]
+        direction TB
+        LiteLLM["🤖 LiteLLM Proxy<br/><b>LLM GATEWAY</b><br/>OpenAI-compatible<br/>+ Anthropic passthrough<br/>Tenant quotas + budgets"]
+        ExtLLMs["☁️ Azure OpenAI · Anthropic<br/><b>EXTERNAL MODELS</b><br/>GPT-5 family · Claude Sonnet 4.6"]
+        LiteLLM --> ExtLLMs
+    end
+
+    %% --- Data layer ---
+    subgraph DATA["💾 Data Layer"]
+        direction LR
+        Postgres[("🐘 Aurora Postgres<br/><b>DATABASE</b><br/>Tool registry · Artifacts<br/>Lineage · Tenants")]
+        MinIO[("🪣 MinIO<br/><b>OBJECT STORAGE</b><br/>S3-compatible<br/>Versioned artifacts")]
+        Redis[("⚡ Redis<br/><b>CACHE</b><br/>Idempotency keys<br/>JWKS cache")]
+    end
+
+    %% --- Eventing + notifications ---
+    subgraph EVENTS["📡 Eventing (OBSERVABILITY ONLY)"]
+        direction TB
+        Kafka[("📡 Kafka<br/><b>EVENT BUS</b><br/>Topic: tools<br/>tool + LLM usage events")]
+    end
+
+    %% --- External notification service ---
+    subgraph NOTIF_EXT["🔔 External Services"]
+        direction TB
+        NotifExt["🔔 Notification Service<br/><b>USER ALERTS</b><br/>(not in this repo)<br/>HTTP POST receiver<br/>WebSocket delivery<br/>Gated by:<br/>notify_on_completion=true"]
+    end
+
+    %% --- CI/CD + Secrets ---
+    subgraph OPS["🐳 Operations"]
+        direction TB
+        CICD["⚙️ GitHub Actions<br/><b>CI / CD</b><br/>Build · Push · Deploy<br/>kustomize + ECR"]
+        SSM["🔑 AWS SSM<br/><b>SECRETS</b><br/>DB, MinIO, LLM, Keycloak"]
+    end
+
+    %% ====================================================================
+    %% NUMBERED USER JOURNEY (executive reading path)
+    %% ====================================================================
+    Users ==>|"① request"| Ingress
+    Ingress ==>|"② route to MCP"| MCP
+    MCP ==>|"③ verify identity"| Auth
+    MCP ==>|"④ call AI"| LiteLLM
+    MCP ==>|"⑤ store artifact"| MinIO
+    MCP ==>|"⑥ persist via Backend"| API
+    MCP -->|"⑦ notify user<br/>HTTP POST<br/>(if notify_on_completion)"| NotifExt
+
+    %% ====================================================================
+    %% SUPPORTING FLOWS
+    %% ====================================================================
+    API --> Postgres
+    API --> MinIO
+    MCP --> Redis
+    API --> Redis
+
+    MCP -->|"emit events<br/>(observability only)"| Kafka
+    NotifExt -.-->|"WebSocket"| Users
+
+    CICD -.-> CORE
+    SSM -.-> CORE
+
+    %% ====================================================================
+    %% STYLING
+    %% ====================================================================
+    classDef users fill:#BBDEFB,stroke:#0D47A1,stroke-width:3px,color:#0D47A1
+    classDef ingress fill:#A5D6A7,stroke:#1B5E20,stroke-width:4px,color:#1B5E20
+    classDef app fill:#E1BEE7,stroke:#6A1B9A,stroke-width:3px,color:#311B92
+    classDef auth fill:#F8BBD0,stroke:#880E4F,stroke-width:3px,color:#880E4F
+    classDef llm fill:#FFE082,stroke:#FF6F00,stroke-width:3px,color:#E65100
+    classDef ext fill:#CFD8DC,stroke:#37474F,stroke-width:2px,color:#263238
+    classDef db fill:#B3E5FC,stroke:#01579B,stroke-width:3px,color:#01579B
+    classDef storage fill:#C8E6C9,stroke:#1B5E20,stroke-width:3px,color:#1B5E20
+    classDef cache fill:#FFCDD2,stroke:#B71C1C,stroke-width:3px,color:#B71C1C
+    classDef event fill:#D7CCC8,stroke:#3E2723,stroke-width:3px,color:#3E2723
+    classDef notif fill:#B2DFDB,stroke:#004D40,stroke-width:3px,color:#004D40
+    classDef ops fill:#D1C4E9,stroke:#311B92,stroke-width:2px,color:#311B92
+
+    class Users users
+    class Ingress ingress
+    class MCP,API app
+    class Auth auth
+    class LiteLLM llm
+    class ExtLLMs ext
+    class Postgres db
+    class MinIO storage
+    class Redis cache
+    class Kafka event
+    class NotifExt notif
+    class CICD,SSM ops
+
+    %% ====================================================================
+    %% COLORED ARROWS
+    %% 0     = LiteLLM --> ExtLLMs (inside AI subgraph)
+    %% 1-7   = numbered user journey (THICK ORANGE)
+    %% 8-11  = data plane (TEAL)
+    %% 12    = MCP --> Kafka (observability) (PURPLE)
+    %% 13    = NotifExt -.-> Users WebSocket (TEAL DASHED)
+    %% 14-15 = Ops (GRAY DASHED)
+    %% ====================================================================
+    linkStyle 0 stroke:#C2185B,stroke-width:2px,color:#880E4F
+    linkStyle 1,2,3,4,5,6,7 stroke:#E65100,stroke-width:4px,color:#BF360C,font-weight:bold
+    linkStyle 8,9,10,11 stroke:#00838F,stroke-width:2px,color:#006064
+    linkStyle 12 stroke:#6A1B9A,stroke-width:3px,color:#4A148C,font-weight:bold
+    linkStyle 13 stroke:#00897B,stroke-width:2px,color:#004D40,stroke-dasharray:5 5
+    linkStyle 14,15 stroke:#9E9E9E,stroke-width:1.5px,color:#616161,stroke-dasharray:5 5

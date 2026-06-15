@@ -1,0 +1,233 @@
+
+<h2 class="sr-only">Reinvention AI Tools Platform final executive architecture with corrected notification flow via HTTP POST and separate Kafka observability pipeline</h2>
+<style>
+*{box-sizing:border-box;margin:0}
+.arch{font-family:var(--font-sans);padding:4px 0}
+.layer{position:relative;border:1px solid var(--color-border-tertiary);border-radius:12px;padding:30px 10px 10px;margin-bottom:6px}
+.layer-tag{position:absolute;top:-9px;left:14px;font-size:11px;font-weight:500;padding:1px 8px;border-radius:6px;background:var(--color-background-secondary);color:var(--color-text-secondary);border:1px solid var(--color-border-tertiary);letter-spacing:.02em}
+.row{display:flex;gap:6px;justify-content:center;flex-wrap:wrap}
+.card{padding:8px 10px;border-radius:8px;text-align:center;font-size:12px;line-height:1.35;flex:1;min-width:80px;max-width:200px;transition:transform .15s,box-shadow .15s;cursor:default}
+.card:hover{transform:translateY(-1px);box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.card .title{font-weight:500;font-size:12px;white-space:nowrap}
+.card .sub{font-size:10.5px;opacity:.75;margin-top:2px;line-height:1.3}
+.conn{display:flex;flex-direction:column;align-items:center;padding:3px 0;gap:1px}
+.conn .line{width:1.5px;height:10px;background:var(--color-border-secondary)}
+.sb{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:#E65100;color:#fff;font-size:10px;font-weight:500;flex-shrink:0}
+.sr{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--color-text-secondary);justify-content:center;padding:2px 0}
+.side-flows{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;padding:4px 0}
+.side-flow{display:flex;flex-direction:column;align-items:center;gap:2px;flex:1;min-width:80px;max-width:155px}
+.divider{height:1px;background:var(--color-border-tertiary);margin:4px 16px}
+.core-inner{display:flex;align-items:center;gap:8px;justify-content:center}
+.legend{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:8px 0 2px;font-size:11px;color:var(--color-text-secondary)}
+.legend-item{display:flex;align-items:center;gap:4px}
+.legend-dot{width:10px;height:10px;border-radius:3px;flex-shrink:0}
+.callout{border-radius:10px;padding:8px 10px;margin:4px auto;max-width:460px;display:flex;align-items:center;gap:8px}
+.callout .cb{font-size:11px;color:var(--color-text-secondary);line-height:1.35;text-align:left}
+.callout .cb b{font-weight:500}
+.callout-idem{border:1.5px solid #F09595;background:rgba(252,235,235,.25)}
+.callout-notif{border:1.5px solid #9FE1CB;background:rgba(225,245,238,.25)}
+.cache-miss-bar{text-align:center;font-size:10px;color:var(--color-text-tertiary);padding:2px 0;border-top:1px dashed var(--color-border-tertiary);margin:0 20px}
+.pipe{display:flex;align-items:center;gap:5px;justify-content:center;flex-wrap:wrap;padding:3px 0}
+.pipe .arr{font-size:13px;color:var(--color-text-tertiary);flex-shrink:0}
+.pipe-label{font-size:10px;color:var(--color-text-tertiary);text-align:center;padding:1px 0}
+.tag{display:inline-block;font-size:9px;padding:1px 5px;border-radius:4px;font-weight:500}
+.tag-ff{background:#085041;color:#9FE1CB}
+.tag-obs{background:#444441;color:#D3D1C7}
+.c-client{background:#E6F1FB;color:#0C447C;border:1px solid #85B7EB}
+.c-ingress{background:#EAF3DE;color:#27500A;border:1px solid #97C459}
+.c-app{background:#EEEDFE;color:#3C3489;border:1px solid #AFA9EC}
+.c-auth{background:#FBEAF0;color:#72243E;border:1px solid #ED93B1}
+.c-llm{background:#FAEEDA;color:#633806;border:1px solid #FAC775}
+.c-db{background:#E6F1FB;color:#0C447C;border:1px solid #B5D4F4}
+.c-storage{background:#E1F5EE;color:#085041;border:1px solid #5DCAA5}
+.c-cache{background:#FCEBEB;color:#791F1F;border:1px solid #F09595}
+.c-event{background:#F1EFE8;color:#444441;border:1px solid #B4B2A9}
+.c-notif{background:#E1F5EE;color:#04342C;border:1px solid #9FE1CB}
+.c-cicd{background:#EEEDFE;color:#26215C;border:1px solid #CECBF6}
+.c-ext{background:#F1EFE8;color:#2C2C2A;border:1px solid #D3D1C7}
+.c-extnotif{background:#E1F5EE;color:#04342C;border:1px solid #5DCAA5}
+@media(prefers-color-scheme:dark){
+.c-client{background:#042C53;color:#B5D4F4;border-color:#185FA5}
+.c-ingress{background:#173404;color:#C0DD97;border-color:#3B6D11}
+.c-app{background:#26215C;color:#CECBF6;border-color:#534AB7}
+.c-auth{background:#4B1528;color:#F4C0D1;border-color:#993556}
+.c-llm{background:#412402;color:#FAC775;border-color:#854F0B}
+.c-db{background:#042C53;color:#B5D4F4;border-color:#185FA5}
+.c-storage{background:#04342C;color:#9FE1CB;border-color:#0F6E56}
+.c-cache{background:#501313;color:#F7C1C1;border-color:#A32D2D}
+.c-event{background:#2C2C2A;color:#D3D1C7;border-color:#5F5E5A}
+.c-notif{background:#04342C;color:#9FE1CB;border-color:#0F6E56}
+.c-cicd{background:#26215C;color:#CECBF6;border-color:#534AB7}
+.c-ext{background:#2C2C2A;color:#D3D1C7;border-color:#5F5E5A}
+.c-extnotif{background:#04342C;color:#9FE1CB;border-color:#0F6E56}
+.callout-idem{border-color:#A32D2D;background:rgba(80,19,19,.25)}
+.callout-notif{border-color:#0F6E56;background:rgba(4,52,44,.25)}
+.tag-ff{background:#0F6E56;color:#9FE1CB}
+.tag-obs{background:#5F5E5A;color:#D3D1C7}
+}
+</style>
+<div class="arch">
+<div style="text-align:center;padding:0 0 8px">
+<span style="font-size:15px;font-weight:500;color:var(--color-text-primary)">Reinvention AI · Tools platform</span>
+<br><span style="font-size:11px;color:var(--color-text-tertiary)">Executive architecture overview (final)</span>
+</div>
+
+<div class="layer">
+<div class="layer-tag"><i class="ti ti-world" aria-hidden="true" style="font-size:12px;margin-right:2px"></i> External clients</div>
+<div class="row">
+<div class="card c-client"><div class="title"><i class="ti ti-browser" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>Canvas web</div><div class="sub">React · Keycloak JWT</div></div>
+<div class="card c-client"><div class="title"><i class="ti ti-user" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>Admin / API</div><div class="sub">curl · Bearer JWT</div></div>
+<div class="card c-ext" style="opacity:.7"><div class="title"><i class="ti ti-plug" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>MCP inspector</div><div class="sub">Local dev · stdio</div></div>
+</div>
+</div>
+
+<div class="sr"><span class="sb">1</span><span>User request (HTTPS)</span></div>
+<div class="conn"><div class="line"></div></div>
+
+<div class="layer">
+<div class="layer-tag"><i class="ti ti-door" aria-hidden="true" style="font-size:12px;margin-right:2px"></i> Edge routing</div>
+<div class="row">
+<div class="card c-ingress" style="max-width:340px"><div class="title"><i class="ti ti-shield-check" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>NGINX ingress</div><div class="sub">/riai/tools-mcp/* → MCP &nbsp;·&nbsp; /riai/tools/* → API &nbsp;·&nbsp; TLS · 100 rps</div></div>
+</div>
+</div>
+
+<div class="sr"><span class="sb">2</span><span>Route to MCP server</span></div>
+<div class="conn"><div class="line"></div></div>
+
+<div class="layer" style="border-color:#AFA9EC">
+<div class="layer-tag" style="border-color:#AFA9EC;color:#534AB7"><i class="ti ti-cpu" aria-hidden="true" style="font-size:12px;margin-right:2px"></i> EKS · Tools platform <span style="opacity:.6;font-size:10px">(this repo)</span></div>
+<div class="core-inner">
+<div class="card c-app" style="flex:1.2;max-width:280px">
+<div class="title"><i class="ti ti-tool" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>MCP server</div>
+<div class="sub">FastMCP + Node.js · primary entry<br>Runs all JTBD tools · stateless<br>Contains Notification Publisher module</div>
+</div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:0;padding:0 2px">
+<span class="sb" style="width:16px;height:16px;font-size:9px">7</span>
+<span style="font-size:15px;color:var(--color-text-tertiary)">→</span>
+<span style="font-size:9px;color:var(--color-text-tertiary)">persist</span>
+</div>
+<div class="card c-app" style="flex:1;max-width:260px">
+<div class="title"><i class="ti ti-server" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>Backend API</div>
+<div class="sub">FastAPI · persistence layer<br>Artifacts · lineage · tenants<br>Emits observability events to Kafka</div>
+</div>
+</div>
+</div>
+
+<div style="padding:2px 0"></div>
+
+<div class="side-flows">
+<div class="side-flow" style="max-width:170px">
+<span class="sb">3</span>
+<div style="font-size:10px;color:var(--color-text-tertiary)">Verify JWT</div>
+<div class="card c-auth" style="width:100%;max-width:160px"><div class="title"><i class="ti ti-lock" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>Keycloak</div><div class="sub">OIDC · RS256 JWT · JWKS</div></div>
+</div>
+<div class="side-flow" style="max-width:240px">
+<span class="sb">4</span>
+<div style="font-size:10px;color:var(--color-text-tertiary)">Check idempotency key</div>
+<div class="card c-cache" style="width:100%;max-width:220px"><div class="title"><i class="ti ti-bolt" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>Redis · idempotency gate</div><div class="sub">Lookup key (1h TTL)<br>Cache hit → return cached result, skip 5–8</div></div>
+</div>
+</div>
+
+<div class="callout callout-idem">
+<i class="ti ti-refresh" aria-hidden="true" style="font-size:20px;color:#B71C1C;flex-shrink:0"></i>
+<div class="cb">If the idempotency key exists in Redis, MCP returns the <b>cached result immediately</b> — steps 5–8 are skipped entirely.</div>
+</div>
+
+<div class="cache-miss-bar">Cache miss → execute tool</div>
+
+<div class="side-flows">
+<div class="side-flow">
+<span class="sb">5</span>
+<div style="font-size:10px;color:var(--color-text-tertiary)">Call AI model</div>
+<div class="card c-llm" style="width:100%;max-width:150px"><div class="title"><i class="ti ti-brain" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>LiteLLM proxy</div><div class="sub">OpenAI-compatible<br>Tenant quotas</div></div>
+<div style="font-size:10px;color:var(--color-text-tertiary);padding:2px 0">↓</div>
+<div class="card c-ext" style="width:100%;max-width:150px"><div class="title">External LLMs</div><div class="sub">Azure OpenAI · Anthropic<br>GPT-5 · Claude Sonnet 4.6</div></div>
+</div>
+<div class="side-flow">
+<span class="sb">6</span>
+<div style="font-size:10px;color:var(--color-text-tertiary)">Store artifact</div>
+<div class="card c-storage" style="width:100%;max-width:150px"><div class="title"><i class="ti ti-bucket" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>MinIO</div><div class="sub">S3-compatible<br>Versioned artifacts</div></div>
+</div>
+<div class="side-flow">
+<span class="sb">7</span>
+<div style="font-size:10px;color:var(--color-text-tertiary)">Persist + lineage</div>
+<div class="card c-app" style="width:100%;max-width:150px"><div class="title"><i class="ti ti-server" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>Backend API</div><div class="sub">POST /v1/artifacts<br>Record lineage</div></div>
+</div>
+<div class="side-flow">
+<span class="sb">8</span>
+<div style="font-size:10px;color:var(--color-text-tertiary)">Notify user</div>
+<div class="card c-notif" style="width:100%;max-width:150px"><div class="title"><i class="ti ti-bell" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>Notif publisher</div><div class="sub">Fire-and-forget async<br>Gated by per-tool flag</div></div>
+</div>
+</div>
+
+<div class="divider"></div>
+
+<!-- TWO PARALLEL ASYNC PATHS -->
+<div style="text-align:center;font-size:11px;font-weight:500;color:var(--color-text-secondary);padding:4px 0">Two parallel async paths after tool execution</div>
+
+<!-- PATH A: NOTIFICATION -->
+<div class="layer" style="border-color:#5DCAA5">
+<div class="layer-tag" style="border-color:#5DCAA5;color:#085041">
+<i class="ti ti-bell" aria-hidden="true" style="font-size:12px;margin-right:2px"></i> Path A · User notification <span class="tag tag-ff" style="margin-left:4px">fire-and-forget</span>
+</div>
+<div class="pipe">
+<div class="card c-app" style="max-width:130px;flex:0 0 auto"><div class="title">MCP server</div><div class="sub">Check flag:<br>notify_on_completion</div></div>
+<div class="arr">→</div>
+<div class="card c-notif" style="max-width:145px;flex:0 0 auto"><div class="title">Notif publisher</div><div class="sub">schedule_notification()<br>build payload (title,<br>priority, tags, org)</div></div>
+<div class="arr">→</div>
+<div class="card c-extnotif" style="max-width:145px;flex:0 0 auto"><div class="title"><i class="ti ti-external-link" aria-hidden="true" style="font-size:12px;margin-right:2px"></i>External notif svc</div><div class="sub">HTTP POST<br>/api/v1/notifications<br>/publish</div></div>
+<div class="arr">→</div>
+<div style="text-align:center;font-size:10.5px;color:var(--color-text-secondary);flex:0 0 auto;line-height:1.3"><i class="ti ti-wifi" aria-hidden="true" style="font-size:16px;display:block;margin:0 auto 2px"></i>WebSocket<br>→ Canvas</div>
+</div>
+<div class="callout callout-notif" style="max-width:420px">
+<i class="ti ti-info-circle" aria-hidden="true" style="font-size:16px;color:#0F6E56;flex-shrink:0"></i>
+<div class="cb">Only fires when <b>notify_on_completion == true</b> AND <b>auth_user exists</b>. The external service (not in this repo) handles WebSocket delivery. No Kafka, no Postgres in this path.</div>
+</div>
+</div>
+
+<!-- PATH B: KAFKA OBSERVABILITY -->
+<div class="layer" style="border-color:#B4B2A9">
+<div class="layer-tag" style="border-color:#B4B2A9">
+<i class="ti ti-broadcast" aria-hidden="true" style="font-size:12px;margin-right:2px"></i> Path B · Observability events <span class="tag tag-obs" style="margin-left:4px">system telemetry</span>
+</div>
+<div class="pipe">
+<div class="card c-app" style="max-width:130px;flex:0 0 auto"><div class="title">Backend API</div><div class="sub">Emits events<br>after persist</div></div>
+<div class="arr">→</div>
+<div class="card c-event" style="max-width:170px;flex:0 0 auto"><div class="title"><i class="ti ti-broadcast" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>Apache Kafka</div><div class="sub">Topic: tools<br>tool.invoked · completed · failed<br>llm.usage.recorded</div></div>
+</div>
+<div style="font-size:10px;color:var(--color-text-tertiary);text-align:center;padding:2px 0">Separate from user notifications — purely for system-level observability</div>
+</div>
+
+<div class="divider"></div>
+
+<div class="layer">
+<div class="layer-tag"><i class="ti ti-database" aria-hidden="true" style="font-size:12px;margin-right:2px"></i> Data layer</div>
+<div class="row">
+<div class="card c-db"><div class="title"><i class="ti ti-database" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>Aurora PostgreSQL</div><div class="sub">Tool registry · artifacts<br>Lineage · tenants</div></div>
+<div class="card c-storage"><div class="title"><i class="ti ti-bucket" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>MinIO</div><div class="sub">S3-compatible<br>Presigned URLs</div></div>
+<div class="card c-cache"><div class="title"><i class="ti ti-bolt" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>Redis 7</div><div class="sub">Idempotency keys<br>JWKS · tool cache</div></div>
+</div>
+</div>
+
+<div class="layer" style="opacity:.8">
+<div class="layer-tag"><i class="ti ti-settings" aria-hidden="true" style="font-size:12px;margin-right:2px"></i> Operations</div>
+<div class="row">
+<div class="card c-cicd"><div class="title"><i class="ti ti-brand-github" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>GitHub Actions</div><div class="sub">Build · push · deploy</div></div>
+<div class="card c-cicd"><div class="title"><i class="ti ti-key" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>AWS SSM</div><div class="sub">DB · MinIO · LLM keys</div></div>
+<div class="card c-cicd"><div class="title"><i class="ti ti-box" aria-hidden="true" style="font-size:13px;margin-right:3px"></i>ECR</div><div class="sub">Container registry</div></div>
+</div>
+</div>
+
+<div class="legend">
+<div class="legend-item"><div class="legend-dot c-client"></div>Clients</div>
+<div class="legend-item"><div class="legend-dot c-ingress"></div>Edge</div>
+<div class="legend-item"><div class="legend-dot c-app"></div>Application</div>
+<div class="legend-item"><div class="legend-dot c-auth"></div>Identity</div>
+<div class="legend-item"><div class="legend-dot c-cache"></div>Cache</div>
+<div class="legend-item"><div class="legend-dot c-llm"></div>AI / LLM</div>
+<div class="legend-item"><div class="legend-dot c-notif"></div>Notification</div>
+<div class="legend-item"><div class="legend-dot c-event"></div>Observability</div>
+<div class="legend-item"><div class="legend-dot c-db"></div>Database</div>
+<div class="legend-item"><div class="legend-dot c-storage"></div>Storage</div>
+</div>
+</div>

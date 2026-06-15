@@ -1,0 +1,271 @@
+---
+title: Reinvention AI - Tools Platform - Architecture Overview
+---
+flowchart TB
+
+    %% ====================================================================
+    %% LEGEND - read this first
+    %% ====================================================================
+    subgraph LEGEND["📖 Legend - How to Read This Diagram"]
+        direction LR
+
+        subgraph LG_FLOWS["Arrow Conventions  (shape + color = flow type)"]
+            direction TB
+            LA1["A"] ==>|"① numbered USER JOURNEY (orange, thick)"| LA2["B"]
+            LA3["A"] -->|"runtime API call (blue)"| LA4["B"]
+            LA5["A"] -->|"data / storage flow (teal)"| LA6["B"]
+            LA7["A"] -->|"LLM call (pink)"| LA8["B"]
+            LA9["A"] -->|"event bus / Kafka (purple)"| LA10["B"]
+            LA11["A"] -.->|"dashed = async / config / DNS / optional admin path"| LA12["B"]
+        end
+
+        subgraph LG_COLORS["Service Categories (color = what kind of service)"]
+            direction TB
+            LC1["🌐 External User"]:::extClient
+            LC2["🚪 Edge / Ingress"]:::ingress
+            LC3["⚡ Our Application"]:::toolsApp
+            LC4["🐘 Database"]:::database
+            LC5["🪣 Object Storage"]:::storage
+            LC6["⚡ Cache"]:::cache
+            LC7["📡 Event Bus"]:::messaging
+            LC8["🔐 Identity / Auth"]:::auth
+            LC9["🤖 AI / LLM Gateway"]:::llm
+            LC10["🔔 Notifications"]:::notification
+            LC11["🎨 Canvas (sibling)"]:::canvasBrand
+            LC12["☁️ AWS-Managed"]:::awsManaged
+            LC13["⚙️ K8s Config / Meta"]:::k8sMeta
+            LC14["🐳 CI / CD"]:::cicd
+        end
+    end
+
+    %% ====================================================================
+    %% EXTERNAL CLIENTS - where requests come from
+    %% ====================================================================
+    subgraph EXT["🌐 External Clients"]
+        direction TB
+        CanvasWeb["🌐 Canvas Web<br/><b>UI / ENTRY POINT</b><br/>React in browser<br/>Holds Keycloak JWT in session"]
+        CanvasVSC["💻 Canvas VS Code Fork<br/><b>UI / ENTRY POINT</b><br/>Electron desktop app<br/>Same APIs as web"]
+        Admin["👤 Admin / API User<br/><b>DIRECT API CONSUMER</b><br/>curl / Postman / scripts<br/>Bearer JWT"]
+        Inspector["🔌 MCP Inspector<br/><b>LOCAL DEV ONLY</b><br/>Claude Desktop / MCP Inspector<br/>stdio transport"]
+    end
+
+    %% ====================================================================
+    %% AWS CLOUD - where everything is hosted
+    %% ====================================================================
+    subgraph AWS["☁️ AWS Cloud"]
+        direction TB
+
+        Aurora[("🐘 Aurora PostgreSQL<br/><b>SYSTEM OF RECORD</b><br/>AWS RDS managed cluster<br/>tool_registry, artifacts,<br/>artifact_versions, lineage_records,<br/>tenant_settings")]
+        SSM[("🔑 AWS SSM Parameter Store<br/><b>SECRETS VAULT</b><br/>DB creds, MinIO keys,<br/>LLM API keys,<br/>Keycloak client secret,<br/>Lineage HMAC secret")]
+        ECR[("🐳 ECR<br/><b>CONTAINER REGISTRY</b><br/>tools-api image<br/>tools-mcp-server image")]
+
+        subgraph EKS["⚙️ EKS Cluster (Kubernetes)"]
+            direction TB
+
+            subgraph NS_TOOLS["📂 Namespace: tools  --  this repo"]
+                direction TB
+                Ingress["🚪 NGINX Ingress<br/><b>EDGE / ROUTING</b><br/>/riai/tools/*<br/>/riai/tools-mcp/*<br/>rate-limit 100rps · TLS"]
+                ToolsAPI["⚡ tools-api Deployment<br/><b>BACKEND API (PERSISTENCE LAYER)</b><br/>FastAPI + Uvicorn<br/>Called BY MCP for artifact persist<br/>Also exposed to clients for:<br/>- Artifact CRUD + versioning + search<br/>- Tool registry admin<br/>- Tenant settings + kill-switch<br/>- Lineage records<br/>Keycloak JWT middleware"]
+                ToolsMCP["🛠️ tools-mcp-server Deployment<br/><b>MCP TOOL EXECUTOR (PRIMARY ENTRY)</b><br/>FastMCP + Node.js + pptxgenjs<br/>JSON-RPC 2.0 over HTTP<br/>Called DIRECTLY by external clients<br/>Runs all JTBD tools<br/>Idempotency via Redis<br/>Uploads temp artifacts to MinIO<br/>Calls Backend API for persistence<br/>Emits Kafka events + notifies users"]
+                CM["⚙️ ConfigMap + Secret<br/>tools-config / tools-secrets<br/>envsubst from SSM at deploy"]
+                ENminio["🔀 ExternalName: minio<br/>DNS alias"]
+                ENredis["🔀 ExternalName: redis<br/>DNS alias"]
+            end
+
+            subgraph NS_INFRA["📂 Namespace: reinvention-infra  --  shared infra"]
+                direction TB
+                MinIO[("🪣 MinIO<br/><b>OBJECT STORAGE</b><br/>S3-compatible<br/>artifacts-us-east bucket<br/>Temp tool outputs<br/>Permanent versioned artifacts<br/>Presigned URLs")]
+                Redis[("⚡ Redis 7<br/><b>CACHE / IDEMPOTENCY</b><br/>Idempotency keys (1h TTL)<br/>JWKS cache<br/>Tool registry hot cache")]
+            end
+
+            subgraph NS_KAFKA["📂 Namespace: kafka"]
+                Kafka[("📡 Apache Kafka<br/><b>EVENT BUS</b><br/>Topic: <b>tools</b><br/>tool.invoked / completed / failed<br/>llm.usage.recorded<br/>CloudEvents + trace headers")]
+            end
+
+            subgraph NS_CANVAS["📂 Namespace: canvas  --  sibling product"]
+                CanvasAPI["🎨 Canvas Backend<br/><b>ORCHESTRATOR</b><br/>FastAPI + WebSocket<br/>Manages user sessions,<br/>invokes Tools on behalf of users,<br/>streams results to UI"]
+            end
+
+            subgraph NS_NOTIF["📂 Namespace: notification-service (EXTERNAL)"]
+                NotifSvc["🔔 External Notification Service<br/><b>USER-FACING ALERTS</b><br/><i style='font-size:10px'>(not in this repo)</i><br/>Receives HTTP POST from MCP<br/>Handles WebSocket to Canvas<br/>Gated by:<br/>notify_on_completion=true<br/>+ auth_user exists"]
+            end
+
+            subgraph NS_LITELLM["📂 Namespace: litellm"]
+                LiteLLM["🤖 LiteLLM Proxy<br/><b>LLM GATEWAY</b><br/>OpenAI-compatible facade<br/>+ Anthropic passthrough<br/>Enforces tenant quotas + budgets"]
+            end
+
+            subgraph NS_KC["📂 Namespace: keycloak"]
+                Keycloak["🔐 Keycloak<br/><b>IDENTITY PROVIDER</b><br/>OIDC + RS256 JWT<br/>JWKS endpoint<br/>Token exchange (OBO)<br/>Roles + tenant_id claims"]
+            end
+        end
+    end
+
+    subgraph LLMs["🧠 External LLM Providers"]
+        direction TB
+        AzureOpenAI["☁️ Azure OpenAI<br/><b>CHAT MODELS</b><br/>GPT-4 / GPT-5 family"]
+        Anthropic["🧠 Anthropic API<br/><b>CLAUDE + SKILLS</b><br/>Sonnet 4.6<br/>Native PPTX / DOCX skills"]
+    end
+
+    subgraph CICD["🐳 CI / CD"]
+        direction TB
+        GH["🐙 GitHub<br/><b>SOURCE OF TRUTH</b><br/>312826_Tools repo"]
+        GHA["⚙️ GitHub Actions<br/><b>BUILD + DEPLOY</b><br/>Reusable workflow<br/>Docker buildx + kustomize"]
+    end
+
+    %% ====================================================================
+    %% NUMBERED USER JOURNEY  (executive reading path - PRIMARY TOOL FLOW)
+    %% External clients call MCP server directly; MCP calls Backend API
+    %% for artifact persistence and lineage.
+    %% ====================================================================
+    CanvasWeb ==>|"① user clicks 'Generate'"| Ingress
+    Ingress ==>|"② route to MCP server<br/>/riai/tools-mcp/*"| ToolsMCP
+    ToolsMCP ==>|"③ verify identity"| Keycloak
+    ToolsMCP ==>|"④ call AI model"| LiteLLM
+    ToolsMCP ==>|"⑤ upload temp artifact"| ENminio
+    ToolsMCP ==>|"⑥ persist + record lineage<br/>POST /v1/artifacts"| ToolsAPI
+    ToolsMCP -->|"⑦ notify user<br/>HTTP POST<br/>(if notify_on_completion<br/>+ auth_user)"| NotifSvc
+
+    %% ====================================================================
+    %% RUNTIME REQUESTS  (other inbound)
+    %% ====================================================================
+    CanvasVSC --> Ingress
+    Admin --> Ingress
+    CanvasAPI --> Ingress
+    Inspector -. "stdio - local dev" .-> ToolsMCP
+
+    Ingress -->|"/riai/tools/*<br/>artifact CRUD,<br/>admin endpoints"| ToolsAPI
+
+    ToolsAPI -.->|"OPTIONAL admin path<br/>invoke tool via MCP"| ToolsMCP
+
+    ToolsAPI -.->|"fetch JWKS"| Keycloak
+
+    %% ====================================================================
+    %% DATA / STORAGE FLOWS
+    %% ====================================================================
+    ToolsAPI --> Aurora
+    ToolsMCP --> Aurora
+    ToolsAPI --> ENredis
+    ToolsMCP --> ENredis
+    ENredis -.-> Redis
+    ToolsAPI -->|"copy temp to permanent<br/>+ presigned URLs"| ENminio
+    ENminio -.-> MinIO
+
+    %% ====================================================================
+    %% LLM FLOWS
+    %% ====================================================================
+    LiteLLM --> AzureOpenAI
+    LiteLLM --> Anthropic
+
+    %% ====================================================================
+    %% EVENT BUS FLOWS  (async fan-out for OBSERVABILITY)
+    %% Note: Notifications use HTTP POST (step ⑦), NOT Kafka
+    %% ====================================================================
+    ToolsMCP -->|"emit events<br/>tool.invoked/completed/failed<br/>llm.usage.recorded<br/>(observability only)"| Kafka
+
+    %% ====================================================================
+    %% NOTIFICATION FLOWS (EXTERNAL SERVICE)
+    %% ====================================================================
+    NotifSvc -.->|"WebSocket push<br/>bell + feed<br/>(external svc handles)"| CanvasWeb
+
+    %% ====================================================================
+    %% CONFIG / DEPLOY FLOWS
+    %% ====================================================================
+    SSM -.->|"envsubst<br/>at deploy"| CM
+    CM -.-> ToolsAPI
+    CM -.-> ToolsMCP
+
+    GH -.-> GHA
+    GHA -.->|"build + push"| ECR
+    ECR -.->|"pull on rollout"| ToolsAPI
+    ECR -.->|"pull on rollout"| ToolsMCP
+    GHA -.->|"kustomize apply"| NS_TOOLS
+    GHA -.->|"resolve params"| SSM
+
+    %% ====================================================================
+    %% STYLING - color per service category
+    %% ====================================================================
+    classDef extClient fill:#BBDEFB,stroke:#0D47A1,stroke-width:3px,color:#0D47A1
+    classDef awsManaged fill:#FFE0B2,stroke:#FF6F00,stroke-width:3px,color:#BF360C
+    classDef toolsApp fill:#E1BEE7,stroke:#6A1B9A,stroke-width:3px,color:#311B92
+    classDef k8sMeta fill:#FFF59D,stroke:#F57F17,stroke-width:2px,color:#E65100
+    classDef storage fill:#C8E6C9,stroke:#1B5E20,stroke-width:3px,color:#1B5E20
+    classDef cache fill:#FFCDD2,stroke:#B71C1C,stroke-width:3px,color:#B71C1C
+    classDef messaging fill:#D7CCC8,stroke:#3E2723,stroke-width:3px,color:#3E2723
+    classDef database fill:#B3E5FC,stroke:#01579B,stroke-width:3px,color:#01579B
+    classDef auth fill:#F8BBD0,stroke:#880E4F,stroke-width:3px,color:#880E4F
+    classDef llm fill:#FFE082,stroke:#FF6F00,stroke-width:3px,color:#E65100
+    classDef notification fill:#B2DFDB,stroke:#004D40,stroke-width:3px,color:#004D40
+    classDef canvasBrand fill:#90CAF9,stroke:#0D47A1,stroke-width:3px,color:#0D47A1
+    classDef ingress fill:#A5D6A7,stroke:#1B5E20,stroke-width:4px,color:#1B5E20
+    classDef extLLM fill:#CFD8DC,stroke:#37474F,stroke-width:2px,color:#263238
+    classDef cicd fill:#D1C4E9,stroke:#311B92,stroke-width:2px,color:#311B92
+    classDef legendStyle fill:#FAFAFA,stroke:#9E9E9E,stroke-width:1px,color:#424242
+
+    class CanvasWeb,CanvasVSC,Admin,Inspector extClient
+    class Aurora database
+    class SSM,ECR awsManaged
+    class ToolsAPI,ToolsMCP toolsApp
+    class CM,ENminio,ENredis k8sMeta
+    class MinIO storage
+    class Redis cache
+    class Kafka messaging
+    class Keycloak auth
+    class LiteLLM llm
+    class NotifSvc notification
+    class CanvasAPI canvasBrand
+    class Ingress ingress
+    class AzureOpenAI,Anthropic extLLM
+    class GH,GHA cicd
+    class LA1,LA2,LA3,LA4,LA5,LA6,LA7,LA8,LA9,LA10,LA11,LA12 legendStyle
+
+    %% ====================================================================
+    %% COLORED ARROWS  (link-by-index styling)
+    %% Indices follow Mermaid edge-declaration order above.
+    %% 0-5   = legend example arrows (one per flow type)
+    %% 6-11  = numbered user journey  (THICK ORANGE)
+    %% 12    = step ⑦ notify user HTTP POST (ORANGE)
+    %% 13-17 = other runtime inbound (BLUE)
+    %% 18    = OPTIONAL admin path API->MCP  (GRAY DASHED)
+    %% 19    = JWKS fetch  (GRAY DASHED)
+    %% 20-26 = data / storage flows   (TEAL/CYAN)
+    %% 27-28 = LLM provider links    (PINK)
+    %% 29    = Kafka event bus (OBSERVABILITY only)  (PURPLE)
+    %% 30    = user notifications WebSocket push    (TEAL DASHED)
+    %% 31-39 = config + CI/CD        (GRAY DASHED)
+    %% ====================================================================
+
+    %% Legend examples - mirror real diagram colors
+    linkStyle 0 stroke:#E65100,stroke-width:4px,color:#BF360C
+    linkStyle 1 stroke:#1976D2,stroke-width:2px,color:#0D47A1
+    linkStyle 2 stroke:#00838F,stroke-width:2px,color:#006064
+    linkStyle 3 stroke:#C2185B,stroke-width:2px,color:#880E4F
+    linkStyle 4 stroke:#6A1B9A,stroke-width:3px,color:#4A148C
+    linkStyle 5 stroke:#9E9E9E,stroke-width:1.5px,color:#616161
+
+    %% Numbered user journey steps 1-6 - vivid orange thick
+    linkStyle 6,7,8,9,10,11 stroke:#E65100,stroke-width:4px,color:#BF360C,font-weight:bold
+
+    %% Step ⑦ notify user (HTTP POST to external svc) - orange
+    linkStyle 12 stroke:#E65100,stroke-width:2px,color:#BF360C
+
+    %% Runtime inbound (Canvas Web/VSCode, Admin, CanvasAPI to Ingress; Ingress to API) - blue
+    linkStyle 13,14,15,17 stroke:#1976D2,stroke-width:2px,color:#0D47A1
+
+    %% Dashed paths (Inspector stdio, admin API->MCP, JWKS) - gray dashed
+    linkStyle 16,18,19 stroke:#9E9E9E,stroke-width:1.5px,color:#616161,stroke-dasharray:5 5
+
+    %% Data / storage flows - cyan-blue (solid for live data, dashed for DNS resolves)
+    linkStyle 20,21,22,23,25 stroke:#00838F,stroke-width:2px,color:#006064
+    linkStyle 24,26 stroke:#00838F,stroke-width:1.5px,color:#006064,stroke-dasharray:5 5
+
+    %% LLM provider links - pink
+    linkStyle 27,28 stroke:#C2185B,stroke-width:2px,color:#880E4F
+
+    %% Kafka event bus - purple (observability events only, not notifications)
+    linkStyle 29 stroke:#6A1B9A,stroke-width:3px,color:#4A148C,font-weight:bold
+
+    %% External notification service WebSocket push - teal dashed
+    linkStyle 30 stroke:#00897B,stroke-width:2px,color:#004D40,stroke-dasharray:5 5
+
+    %% Config + CI/CD - gray dashed
+    linkStyle 31,32,33,34,35,36,37,38,39 stroke:#9E9E9E,stroke-width:1.5px,color:#616161,stroke-dasharray:5 5
