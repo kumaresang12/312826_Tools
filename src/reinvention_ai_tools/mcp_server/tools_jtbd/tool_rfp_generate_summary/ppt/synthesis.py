@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .._text_utils import max_bullets_for_content, max_bullets_for_blueprint
+
 
 _INFERRED_TAG = "<inferred>"
 
@@ -434,7 +436,10 @@ def normalize_synthesis_slides(
             if not merged_bullets:
                 merged_bullets = _coerce_list_preserving_inferred(
                     s.get("bullets"),
-                    max_items=max_bullets_per_slide,
+                    max_items=max_bullets_for_content(
+                        s.get("bullets") if isinstance(s.get("bullets"), list) else [],
+                        slide_type="bullet_standard",
+                    ),
                     sanitize_text=sanitize_text,
                     max_len=420,
                 )
@@ -488,7 +493,10 @@ def normalize_synthesis_slides(
                 col_bullets: list[str] = []
                 for b in _coerce_list_preserving_inferred(
                     col.get("bullets"),
-                    max_items=max_bullets_per_slide,
+                    max_items=max_bullets_for_content(
+                        col.get("bullets") if isinstance(col.get("bullets"), list) else [],
+                        slide_type="two_column",
+                    ),
                     sanitize_text=sanitize_text,
                     max_len=320,
                 ):
@@ -518,11 +526,25 @@ def normalize_synthesis_slides(
             ct = s["chart_type"].strip().lower()
             if ct in {"column", "histogram"}:
                 s["chart_type"] = "bar"
-            elif ct in {"linechart", "line_chart"}:
-                s["chart_type"] = "line"
+            elif ct in {"linechart", "line_chart", "line"}:
+                s["chart_type"] = "area"
             elif ct in {"column_clustered", "versus", "comparison", "two_column_chart"}:
                 s["chart_type"] = "column_clustered"
-            elif ct not in {"bar", "line", "pie", "column_clustered"}:
+            elif ct in {"donut"}:
+                s["chart_type"] = "doughnut"
+            elif ct in {"stacked", "stacked_bar", "bar_stacked"}:
+                s["chart_type"] = "stacked_bar"
+            elif ct in {"radar", "spider"}:
+                s["chart_type"] = "radar"
+            elif ct in {"scatter", "xy", "xy_scatter"}:
+                s["chart_type"] = "scatter"
+            elif ct in {"bubble"}:
+                s["chart_type"] = "bubble"
+            elif ct in {"funnel"}:
+                s["chart_type"] = "funnel"
+            elif ct in {"combo", "combination"}:
+                s["chart_type"] = "combo"
+            elif ct not in {"bar", "pie", "column_clustered", "doughnut", "area", "stacked_bar", "radar", "scatter", "bubble", "funnel", "combo"}:
                 s["chart_type"] = "bar"
         if isinstance(s.get("chart_data"), dict):
             cdat = dict(s["chart_data"])
@@ -585,7 +607,7 @@ def proposal_blueprint_to_synthesis(
         "smartart": "smartart",
         "closing": "closing",
     }
-    max_bullets = max_bullets_per_slide_blueprint
+    max_bullets = max_bullets_per_slide_blueprint  # default cap; overridden per-slide below
     toc_entries: list[str] = []
     has_toc_slide = False
     for s in slides_in:
@@ -646,13 +668,19 @@ def proposal_blueprint_to_synthesis(
         if slide_type == "two_column":
             bullets_left = _coerce_list_preserving_inferred(
                 content.get("bullets_left"),
-                max_items=max_bullets,
+                max_items=max_bullets_for_blueprint(
+                    content.get("bullets_left") if isinstance(content.get("bullets_left"), list) else [],
+                    slide_type="two_column",
+                ),
                 sanitize_text=sanitize_text,
                 max_len=1200,
             )
             bullets_right = _coerce_list_preserving_inferred(
                 content.get("bullets_right"),
-                max_items=max_bullets,
+                max_items=max_bullets_for_blueprint(
+                    content.get("bullets_right") if isinstance(content.get("bullets_right"), list) else [],
+                    slide_type="two_column",
+                ),
                 sanitize_text=sanitize_text,
                 max_len=1200,
             )
@@ -669,7 +697,9 @@ def proposal_blueprint_to_synthesis(
         if slide_type == "chart":
             ch = content.get("chart") or {}
             chart_type = str(ch.get("type", "bar")).strip().lower()
-            if chart_type not in ("line", "bar", "waterfall", "stacked_bar"):
+            if chart_type == "line":
+                chart_type = "area"
+            if chart_type not in ("bar", "waterfall", "stacked_bar", "pie", "doughnut", "area", "radar", "scatter", "bubble", "funnel", "combo"):
                 chart_type = "bar"
             series_in = ch.get("series") or []
             categories: list[str] = []
@@ -725,7 +755,10 @@ def proposal_blueprint_to_synthesis(
             else:
                 bullets_fb = _coerce_list_preserving_inferred(
                     content.get("bullets_left") or content.get("bullets_right"),
-                    max_items=max_bullets,
+                    max_items=max_bullets_for_blueprint(
+                        content.get("bullets_left") if isinstance(content.get("bullets_left"), list) else [],
+                        slide_type="bullet_standard",
+                    ),
                     sanitize_text=sanitize_text,
                     max_len=1200,
                 )
@@ -733,13 +766,19 @@ def proposal_blueprint_to_synthesis(
             continue
         bullets_left = _coerce_list_preserving_inferred(
             content.get("bullets_left"),
-            max_items=max_bullets,
+            max_items=max_bullets_for_blueprint(
+                content.get("bullets_left") if isinstance(content.get("bullets_left"), list) else [],
+                slide_type=slide_type,
+            ),
             sanitize_text=sanitize_text,
             max_len=1200,
         )
         bullets_right = _coerce_list_preserving_inferred(
             content.get("bullets_right"),
-            max_items=max_bullets,
+            max_items=max_bullets_for_blueprint(
+                content.get("bullets_right") if isinstance(content.get("bullets_right"), list) else [],
+                slide_type=slide_type,
+            ),
             sanitize_text=sanitize_text,
             max_len=1200,
         )
@@ -836,7 +875,9 @@ def inject_excel_charts_into_synthesis(
             if not categories and not series:
                 continue
             chart_type = str(cand.get("chart_type", "bar")).strip().lower() or "bar"
-            if chart_type not in ("bar", "line", "pie", "column_clustered"):
+            if chart_type == "line":
+                chart_type = "area"
+            if chart_type not in ("bar", "pie", "column_clustered", "doughnut", "area", "stacked_bar", "radar", "scatter", "bubble", "funnel", "combo"):
                 chart_type = "bar"
             chart_data = {
                 "categories": [sanitize_text(c, max_len=40) for c in categories[:12]],

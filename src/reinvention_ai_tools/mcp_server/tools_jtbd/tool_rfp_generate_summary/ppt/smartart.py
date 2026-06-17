@@ -8,7 +8,39 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
-from pptx.util import Inches, Pt
+from pptx.oxml.ns import qn
+from pptx.util import Emu, Inches, Pt
+
+
+def _apply_smartart_shadow(shape, *, blur_pt: int = 5, offset_pt: int = 2, opacity: float = 0.15) -> None:
+    """Apply an outer drop shadow to SmartArt shapes for visual depth."""
+    try:
+        from pptx.oxml import parse_xml
+
+        sp = shape._element
+        spPr = sp.find(qn("p:spPr"))
+        if spPr is None:
+            spPr = sp.find(qn("a:spPr"))
+        if spPr is None:
+            return
+
+        for old in spPr.findall(qn("a:effectLst")):
+            spPr.remove(old)
+
+        blur_emu = int(Emu(Pt(blur_pt)))
+        dist_emu = int(Emu(Pt(offset_pt)))
+        alpha_val = int(opacity * 100000)
+
+        effect_xml = (
+            f'<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            f'<a:outerShdw blurRad="{blur_emu}" dist="{dist_emu}" dir="2700000" algn="tl" rotWithShape="0">'
+            f'<a:srgbClr val="000000"><a:alpha val="{alpha_val}"/></a:srgbClr>'
+            f'</a:outerShdw></a:effectLst>'
+        )
+        effect_elem = parse_xml(effect_xml)
+        spPr.append(effect_elem)
+    except Exception:
+        pass
 
 
 
@@ -101,6 +133,7 @@ def add_smartart_process_slide(
         shape.fill.fore_color.rgb = palette[idx % len(palette)]
         shape.line.color.rgb = RGBColor(255, 255, 255)
         shape.line.width = Pt(1.5)
+        _apply_smartart_shadow(shape)
         tf = shape.text_frame
         tf.clear()
         tf.margin_top = Pt(14)
@@ -177,6 +210,7 @@ def add_smartart_cycle_slide(
         shape.fill.fore_color.rgb = palette[idx % len(palette)]
         shape.line.color.rgb = RGBColor(255, 255, 255)
         shape.line.width = Pt(1.5)
+        _apply_smartart_shadow(shape)
         tf = shape.text_frame
         tf.clear()
         tf.margin_top = Pt(12)
@@ -277,6 +311,7 @@ def add_smartart_pyramid_slide(
         shape.fill.fore_color.rgb = palette[idx % len(palette)]
         shape.line.color.rgb = RGBColor(255, 255, 255)
         shape.line.width = Pt(1.5)
+        _apply_smartart_shadow(shape)
         tf = shape.text_frame
         tf.clear()
         tf.margin_top = Pt(10)
@@ -356,6 +391,7 @@ def add_smartart_matrix_slide(
         shape.fill.fore_color.rgb = palette[idx % len(palette)]
         shape.line.color.rgb = RGBColor(255, 255, 255)
         shape.line.width = Pt(1.2)
+        _apply_smartart_shadow(shape)
         tf = shape.text_frame
         tf.clear()
         tf.margin_top = Pt(10)

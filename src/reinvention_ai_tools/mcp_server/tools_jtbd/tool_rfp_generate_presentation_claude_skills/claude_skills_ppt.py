@@ -95,8 +95,8 @@ def _build_evidence_prompt(
     All evidence content is included inline since documents are no longer
     uploaded to Foundry — context is extracted locally first.
 
-    Document sources get a larger raw_text budget (12K) than chat/agent
-    sources (6K) because their content density is higher and the context
+    Document sources get a larger raw_text budget (40K) than chat/agent
+    sources (20K) because their content density is higher and the context
     extraction LLM can handle the full 200K-char budget.
     """
     parts: list[str] = []
@@ -112,8 +112,8 @@ def _build_evidence_prompt(
         is_document = source_type in (
             "document_url", "document_upload",
         )
-        text_limit = 12_000 if is_document else 6_000
-        structured_limit = 4_000 if is_document else 2_000
+        text_limit = 40_000 if is_document else 20_000
+        structured_limit = 8_000 if is_document else 4_000
 
         block = [
             f"Source ID: {source_id}",
@@ -221,7 +221,7 @@ class ClaudeSkillsPresentationParams(BaseModel):
         description="LLM sampling temperature.",
     )
     max_tokens: int = Field(
-        default=16384,
+        default=100000,
         description="Max LLM output tokens.",
     )
 
@@ -297,7 +297,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
 
         model_env = os.getenv("CLAUDE_SKILLS_LLM") or ""
         temperature = float(params.get("temperature", 0.4))
-        max_tokens = int(params.get("max_tokens", 16384))
+        max_tokens = int(params.get("max_tokens", 100000))
         llm_observability_context = build_llm_usage_event_context(
             execution_context=ctx,
             tool_id=self.NAMESPACE,
@@ -416,7 +416,7 @@ class ClaudeSkillsPresentationTool(ToolBase):
             extracted_context = await extract_context_with_llm(
                 prompt_text=evidence_prompt,
                 temperature=temperature,
-                max_tokens=min(max_tokens, 16384),
+                max_tokens=min(max_tokens, 100000),
                 observability_context=llm_observability_context,
             )
         except Exception as exc:

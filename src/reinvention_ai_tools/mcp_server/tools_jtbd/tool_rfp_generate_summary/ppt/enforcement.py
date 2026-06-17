@@ -18,6 +18,17 @@ _NUMERIC_BULLET_RE = re.compile(
     r"^\s*(?P<label>.+?)\s*[:\-–—]\s*(?P<value>[-+]?\d+(?:\.\d+)?)(?:\s*(?P<unit>%|[A-Za-z]{1,10}))?\s*$"
 )
 
+
+def is_versus_or_difference(text: str) -> bool:
+    """Detect comparison/versus patterns in text."""
+    if not text or not isinstance(text, str):
+        return False
+    lower = text.lower()
+    return any(
+        tok in lower
+        for tok in (" vs ", " vs.", " versus ", " difference", " comparison", " compared ", " before vs ", " after ")
+    ) or re.search(r"\bvs\b|\bversus\b", lower) is not None
+
 logger = logging.getLogger(__name__)
 
 
@@ -190,13 +201,107 @@ def promote_chart_slides(
             if chart_data and not s.get("chart_data"):
                 promoted = dict(s)
                 promoted["type"] = "chart"
-                promoted["chart_type"] = "bar"
+                promoted["chart_type"] = infer_best_chart_type(chart_data, str(s.get("header", "")))
                 promoted["chart_data"] = chart_data
                 promoted["bullets"] = bullets[:2]
                 out.append(promoted)
                 continue
         out.append(s)
     return out
+
+
+_TIME_SERIES_RE = re.compile(
+    r"(?:Q[1-4]|FY|20\d{2}|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Month|Year|Week)",
+    re.IGNORECASE,
+)
+
+_PERCENTAGE_UNIT_RE = re.compile(r"^\s*%|percent", re.IGNORECASE)
+
+
+def infer_best_chart_type(chart_data: dict[str, Any], header: str = "") -> str:
+    """Infer the best chart type based on data characteristics.
+
+    Rules:
+    - Single series, ≤6 categories, values sum close to 100 → doughnut
+    - Single series, ≤4 categories, proportional data → pie
+    - 3+ series, same categories → radar
+    - Time-series labels (years, months, quarters) → area
+    - Descending values (funnel-like) → funnel
+    - Header contains 'comparison'/'versus' with 2 series → column_clustered
+    - Multiple series showing parts of a whole → stacked_bar
+    - Default → bar
+    """
+    categories = chart_data.get("categories") or []
+    series = chart_data.get("series") or []
+    y_unit = str(chart_data.get("y_axis_unit") or "").strip().lower()
+    header_lc = header.lower()
+
+    num_categories = len(categories)
+    num_series = len(series)
+
+    if num_series == 0 or num_categories == 0:
+        return "bar"
+
+    # Get first series values
+    first_values = (series[0].get("values") or []) if series else []
+
+    # Check if data looks like percentages summing to ~100
+    is_percentage = _PERCENTAGE_UNIT_RE.search(y_unit) is not None
+    values_sum = sum(v for v in first_values if isinstance(v, (int, float)))
+
+    # Single series: consider pie/doughnut
+    if num_series == 1:
+        if num_categories <= 6 and 90 <= values_sum <= 110:
+            return "doughnut" if num_categories > 4 else "pie"
+        if is_percentage and num_categories <= 6:
+            return "doughnut" if num_categories > 4 else "pie"
+
+    # Check for time-series categories
+    cats_text = " ".join(str(c) for c in categories)
+    if _TIME_SERIES_RE.search(cats_text):
+        return "area"
+
+    # Descending values → funnel
+    if num_series == 1 and num_categories >= 3:
+        if all(first_values[i] >= first_values[i + 1] for i in range(len(first_values) - 1) if i + 1 < len(first_values)):
+            if first_values[0] > 0 and first_values[-1] < first_values[0] * 0.6:
+                return "funnel"
+
+    # Header-based detection
+    if is_versus_or_difference(header) and num_series == 2:
+        return "column_clustered"
+
+    # 3+ series with same categories → radar for multi-dimensional comparisons
+    if num_series >= 3 and num_categories >= 3 and num_categories <= 8:
+        return "radar"
+
+    # Multiple series showing composition → stacked_bar
+    if num_series >= 2 and is_percentage:
+        return "stacked_bar"
+
+    return "bar"
+
+
+def auto_select_chart_type(slide: dict[str, Any]) -> None:
+    """Auto-select better chart type for chart slides that default to 'bar'.
+
+    Only overrides if chart_type is 'bar' (the default/fallback).
+    Preserves explicitly set chart types.
+    """
+    if not isinstance(slide, dict):
+        return
+    if str(slide.get("type") or "").strip().lower() != "chart":
+        return
+    current_type = str(slide.get("chart_type") or "bar").strip().lower()
+    if current_type != "bar":
+        return  # Preserve explicit chart type selections
+    chart_data = slide.get("chart_data")
+    if not isinstance(chart_data, dict):
+        return
+    header = str(slide.get("header") or "")
+    inferred = infer_best_chart_type(chart_data, header)
+    if inferred != "bar":
+        slide["chart_type"] = inferred
 
 
 def enforce_partitions(
@@ -363,6 +468,9 @@ def apply_deck_enforcements(
         sanitize_header=sanitize_header,
         group_size=partition_group_size,
     )
+    # Auto-select better chart types for chart slides that default to 'bar'
+    for s in payload:
+        auto_select_chart_type(s)
     for s in payload:
         enforce_bullet_wordcount_with_speaker_notes(s, min_words=bullet_min_words)
     return payload

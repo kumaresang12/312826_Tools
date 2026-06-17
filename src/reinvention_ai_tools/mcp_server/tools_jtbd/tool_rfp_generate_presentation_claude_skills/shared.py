@@ -481,6 +481,47 @@ def _content_type_from_filename(filename: str) -> str:
     return "application/octet-stream"
 
 
+_MINIO_CONSOLE_SHARE_RE = re.compile(
+    r"/api/v1/download-shared-object/([A-Za-z0-9+/=_-]+)$"
+)
+
+
+def _resolve_minio_console_share_url(url: str) -> tuple[str, str] | None:
+    """Extract (bucket, key) from a MinIO Console share URL.
+
+    MinIO Console share URLs encode the actual presigned S3 URL as base64 in the path:
+      http://host:9001/api/v1/download-shared-object/<base64(http://host:9000/bucket/key?...)>
+
+    Returns (bucket, key) if parseable, else None.
+    """
+    import base64
+    from urllib.parse import urlparse, unquote
+
+    m = _MINIO_CONSOLE_SHARE_RE.search(url)
+    if not m:
+        return None
+    encoded = m.group(1)
+    padded = encoded + "=" * (4 - len(encoded) % 4) if len(encoded) % 4 else encoded
+    try:
+        decoded = base64.b64decode(padded).decode("utf-8", errors="replace")
+    except Exception:
+        try:
+            decoded = base64.urlsafe_b64decode(padded).decode("utf-8", errors="replace")
+        except Exception:
+            return None
+    try:
+        parsed = urlparse(decoded)
+        path = unquote(parsed.path).lstrip("/")
+        parts = path.split("/", 1)
+        if len(parts) >= 2 and parts[0] and parts[1]:
+            bucket = parts[0]
+            key = parts[1].split("?")[0]
+            return (bucket, key)
+    except Exception:
+        pass
+    return None
+
+
 async def _extract_document_evidence(
     *,
     url: str,
@@ -495,6 +536,12 @@ async def _extract_document_evidence(
     lower_url: str = url.lower()
 
     minio_path = _parse_minio_path(url)
+    if minio_path is None:
+        console_path = _resolve_minio_console_share_url(url)
+        if console_path is not None:
+            minio_path = console_path
+            logger.info("resolved_minio_console_share_url", bucket=console_path[0], key=console_path[1])
+
     if minio_path is not None:
         bucket, key = minio_path
         content = await asyncio.get_event_loop().run_in_executor(
@@ -507,9 +554,26 @@ async def _extract_document_evidence(
         content_type = _content_type_from_filename(disposition_filename)
         lower_url = (disposition_filename or url).lower()
     else:
+        # Rewrite localhost/127.0.0.1 URLs to use internal MinIO endpoint
+        from urllib.parse import urlparse
+
+        download_url = url
+        minio_endpoint = os.getenv("MINIO_ENDPOINT", "")
+        if minio_endpoint and ("localhost" in url or "127.0.0.1" in url):
+            try:
+                parsed_url = urlparse(url)
+                if parsed_url.port in (9000, 9001):
+                    download_url = url.replace(
+                        f"{parsed_url.hostname}:{parsed_url.port}",
+                        minio_endpoint,
+                    )
+                    logger.info("rewrote_localhost_url_to_internal", original_host=parsed_url.hostname, new_endpoint=minio_endpoint)
+            except Exception:
+                pass
+
         timeout = float(os.getenv("CORRELATED_SUMMARY_DOC_TIMEOUT_SECONDS", "30"))
         async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.get(url)
+            response = await client.get(download_url)
             response.raise_for_status()
             content = response.content
             content_type = str(response.headers.get("content-type", "")).lower()

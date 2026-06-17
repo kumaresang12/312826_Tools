@@ -71,7 +71,7 @@ function toHex(value, fallback = "FFFFFF") {
 // ─── Palette (Accenture-aligned executive) ───────────────────────────────────
 const defaultPalette = {
   primary: "A100FF",   // Accenture Purple
-  secondary: "0A2540", // Deep Navy
+  secondary: "002060", // Deep Navy
   accent: "7B2FFF",    // Purple variant
   bg: "F5F0FA",       // Light lavender
   text_dark: "1A1A2E", // Near-black
@@ -97,7 +97,39 @@ function coerceLines(value) {
 }
 
 function makeShadow() {
-  return { type: "outer", blur: 4, offset: 2, color: "000000", opacity: 0.10, angle: 135 };
+  return { type: "outer", blur: 6, offset: 3, color: "000000", opacity: 0.18, angle: 135 };
+}
+
+// Bevel simulation: creates a lighter-tint line border to simulate raised 3D edge
+function bevelLine(baseColor) {
+  // Lighten the base color by mixing with white (simulate top-left bevel highlight)
+  return { color: lightenColor(baseColor, 0.35), pt: 1.5 };
+}
+
+function lightenColor(hex, factor) {
+  hex = hex.replace('#', '');
+  const r = Math.min(255, Math.round(parseInt(hex.substring(0, 2), 16) * (1 - factor) + 255 * factor));
+  const g = Math.min(255, Math.round(parseInt(hex.substring(2, 4), 16) * (1 - factor) + 255 * factor));
+  const b = Math.min(255, Math.round(parseInt(hex.substring(4, 6), 16) * (1 - factor) + 255 * factor));
+  return r.toString(16).padStart(2, '0') + g.toString(16).padStart(2, '0') + b.toString(16).padStart(2, '0');
+}
+
+function darkenColor(hex, factor) {
+  hex = hex.replace('#', '');
+  const r = Math.max(0, Math.round(parseInt(hex.substring(0, 2), 16) * (1 - factor)));
+  const g = Math.max(0, Math.round(parseInt(hex.substring(2, 4), 16) * (1 - factor)));
+  const b = Math.max(0, Math.round(parseInt(hex.substring(4, 6), 16) * (1 - factor)));
+  return r.toString(16).padStart(2, '0') + g.toString(16).padStart(2, '0') + b.toString(16).padStart(2, '0');
+}
+
+// Gradient fill to simulate bevel/3D raised effect (lighter top-left to darker bottom-right)
+function bevelGradientFill(baseColor) {
+  return {
+    type: "gradient",
+    color1: lightenColor(baseColor, 0.15),
+    color2: darkenColor(baseColor, 0.12),
+    angle: 135,
+  };
 }
 
 // ─── Inferred text handling ──────────────────────────────────────────────────
@@ -270,20 +302,15 @@ function addBulletSlide(header, bullets) {
     text: b, options: { bullet: true, breakLine: true },
   }));
 
-  // Detect TOC/agenda slides - skip card fill for these
-  const isToc = /table of contents|contents|agenda/i.test(header || "");
-
   if (cleanBullets.length > 0) {
-    if (!isToc) {
-      // Card background (skip for TOC slides)
-      slide.addShape(pres.shapes.ROUNDED_RECTANGLE, {
-        x: MARGIN - 0.05, y: 0.9, w: CONTENT_W + 0.1, h: CONTENT_H + 0.1,
-        fill: { color: "FFFFFF", transparency: 5 },
-        line: { color: "E2E8F0", pt: 1 },
-        rectRadius: 0.04,
-        shadow: makeShadow(),
-      });
-    }
+    // White card background with shadow for all bullet slides (including TOC)
+    slide.addShape(pres.shapes.ROUNDED_RECTANGLE, {
+      x: MARGIN - 0.05, y: 0.9, w: CONTENT_W + 0.1, h: CONTENT_H + 0.1,
+      fill: { color: "FFFFFF" },
+      line: { color: "CBD5E1", pt: 1.2 },
+      rectRadius: 0.04,
+      shadow: makeShadow(),
+    });
     slide.addText(cleanBullets, {
       x: MARGIN + 0.1, y: CONTENT_TOP, w: CONTENT_W - 0.2, h: CONTENT_H - 0.1,
       fontSize: 15, color: palette.text_dark,
@@ -321,10 +348,10 @@ function addTwoColumnSlide(header, columns) {
     const { lines: colBullets, hasInferred: inf } = processInferred(coerceLines(col.bullets).slice(0, 5));
     if (inf) hasInferred = true;
 
-    // Column card
+    // Column card with shadow + bevel edge
     slide.addShape(pres.shapes.ROUNDED_RECTANGLE, {
       x: left, y: colTop, w: colW, h: colH,
-      fill: { color: "FFFFFF", transparency: 5 },
+      fill: { color: "FFFFFF" },
       line: { color: colColors[idx % colColors.length], pt: 1.5 },
       rectRadius: 0.04,
       shadow: makeShadow(),
@@ -379,20 +406,39 @@ function addTableSlide(header, headers, rows) {
   const colCount = Math.max(cleanHeaders.length, cleanRows[0]?.length || 2);
   const tableH = Math.min(CONTENT_H, 0.4 + cleanRows.length * 0.38);
 
-  slide.addTable(tableData, {
+  // Build table rows with explicit per-cell styling for better visual distinction
+  const styledRows = tableData.map((row, rowIdx) => {
+    return row.map((cell) => {
+      const cellOpts = {};
+      if (rowIdx === 0) {
+        // Header row: bold white text on dark branded background
+        cellOpts.bold = true;
+        cellOpts.color = palette.text_light;
+        cellOpts.fill = { color: palette.secondary };
+        cellOpts.fontSize = 11;
+      } else if (rowIdx % 2 === 0) {
+        // Even rows: light blue-gray tint
+        cellOpts.fill = { color: "EEF2F7" };
+        cellOpts.color = palette.text_dark;
+        cellOpts.fontSize = 10;
+      } else {
+        // Odd rows: white
+        cellOpts.fill = { color: "FFFFFF" };
+        cellOpts.color = palette.text_dark;
+        cellOpts.fontSize = 10;
+      }
+      return { text: String(cell || ""), options: cellOpts };
+    });
+  });
+
+  slide.addTable(styledRows, {
     x: MARGIN, y: CONTENT_TOP, w: CONTENT_W, h: tableH,
-    fontSize: 10,
-    border: { type: "solid", pt: 0.5, color: "E2E8F0" },
+    border: { type: "solid", pt: 0.5, color: "CBD5E1" },
     colW: Array(colCount).fill(CONTENT_W / colCount),
     autoPage: false,
-    rowH: [0.4, ...Array(cleanRows.length).fill(0.36)],
-    color: palette.text_dark,
-    headerRow: true,
-    fill: { color: "FFFFFF" },
-    headerRowFill: { color: palette.secondary },
-    headerRowColor: palette.text_light,
-    altRowFill: { color: "F8FAFC" },
+    rowH: [0.44, ...Array(cleanRows.length).fill(0.38)],
     shadow: makeShadow(),
+    margin: [5, 8, 5, 8],
   });
 }
 
@@ -407,7 +453,7 @@ function addChartSlide(header, chartType, chartData) {
   });
 
   const categories = (chartData.categories || []).slice(0, 20);
-  const series = (chartData.series || []).slice(0, 4);
+  const series = (chartData.series || []).slice(0, 6);
 
   if (categories.length === 0 || series.length === 0) {
     slide.addText("[Chart: insufficient data]", {
@@ -417,14 +463,35 @@ function addChartSlide(header, chartType, chartData) {
     return;
   }
 
-  // Chart type: prefer bar/area, support pie/doughnut
-  let pptxChartType = pres.charts.BAR;
+  // White background card for chart area (readability + depth)
+  slide.addShape(pres.shapes.ROUNDED_RECTANGLE, {
+    x: MARGIN - 0.08, y: CONTENT_TOP - 0.08, w: CONTENT_W + 0.16, h: CONTENT_H + 0.16,
+    fill: { color: "FFFFFF" },
+    line: { color: "E2E8F0", pt: 0.75 },
+    rectRadius: 0.05,
+    shadow: makeShadow(),
+  });
+
+  // Extended color palette for per-element coloring (3+ bars/elements)
+  const extendedColors = [
+    palette.primary, palette.accent, palette.secondary,
+    "C084FC", "6D28D9", "9333EA", "4F46E5", "7C3AED",
+    "A855F7", "8B5CF6", "6366F1", "818CF8",
+  ];
+
+  // Generate per-category colors when we have a single series with 3+ categories
+  function getPerElementColors(numElements) {
+    const colors = [];
+    for (let i = 0; i < numElements; i++) {
+      colors.push(extendedColors[i % extendedColors.length]);
+    }
+    return colors;
+  }
+
   const ct = (chartType || "bar").toLowerCase();
-  if (ct === "area") pptxChartType = pres.charts.AREA;
-  else if (ct === "pie") pptxChartType = pres.charts.PIE;
-  else if (ct === "doughnut" || ct === "donut") pptxChartType = pres.charts.DOUGHNUT;
-  else if (ct === "line") pptxChartType = pres.charts.AREA;
-  else if (ct.includes("stacked")) pptxChartType = pres.charts.BAR_STACKED;
+
+  // Chart shadow for depth (Bottom Right style)
+  const chartShadow = { type: "outer", blur: 6, offset: 3, color: "000000", opacity: 0.15, angle: 135 };
 
   const chartSeries = series.map((s) => ({
     name: s.name || "Series",
@@ -435,6 +502,94 @@ function addChartSlide(header, chartType, chartData) {
     }),
   }));
 
+  // ─── Funnel Chart (shape-based infographic) ─────────────────────────────
+  if (ct === "funnel") {
+    const vals = chartSeries[0]?.values || [];
+    const maxVal = Math.max(...vals, 1);
+    const count = Math.min(categories.length, 8);
+    const funnelH = CONTENT_H - 0.3;
+    const stepH = funnelH / count;
+    const maxW = CONTENT_W * 0.8;
+
+    for (let i = 0; i < count; i++) {
+      const ratio = vals[i] / maxVal;
+      const barW = Math.max(maxW * ratio, 1.2);
+      const left = MARGIN + (CONTENT_W - barW) / 2;
+      const top = CONTENT_TOP + i * stepH + 0.05;
+      const color = extendedColors[i % extendedColors.length];
+
+      slide.addShape(pres.shapes.ROUNDED_RECTANGLE, {
+        x: left, y: top, w: barW, h: stepH - 0.1,
+        fill: { color: color },
+        line: { color: lightenColor(color, 0.4), pt: 1.5 },
+        rectRadius: 0.04,
+        shadow: chartShadow,
+      });
+
+      // Label and value
+      const label = `${categories[i]}: ${vals[i]}`;
+      slide.addText(label, {
+        x: left, y: top, w: barW, h: stepH - 0.1,
+        fontSize: 11, bold: true, color: "FFFFFF",
+        align: "center", valign: "middle",
+      });
+    }
+    return;
+  }
+
+  // ─── Combo Chart (Bar + Line overlay) ───────────────────────────────────
+  if (ct === "combo" && series.length >= 2) {
+    // First series as bar, remaining as line
+    const barSeries = [chartSeries[0]];
+    const lineSeries = chartSeries.slice(1);
+
+    try {
+      const chartTypes = [
+        { type: pres.charts.BAR, data: barSeries, options: { chartColors: [palette.primary] } },
+        { type: pres.charts.LINE, data: lineSeries, options: {
+          chartColors: [palette.accent, extendedColors[3]],
+          lineSize: 3,
+        }},
+      ];
+
+      slide.addChart(chartTypes, {
+        x: MARGIN, y: CONTENT_TOP, w: CONTENT_W, h: CONTENT_H,
+        showTitle: false,
+        showValue: true,
+        showLegend: true,
+        legendPos: "b",
+        catAxisLabelColor: palette.text_dark,
+        valAxisLabelColor: palette.text_dark,
+        catAxisLabelFontSize: 9,
+        valAxisLabelFontSize: 9,
+      });
+      return;
+    } catch (_) {
+      // Fallback to regular bar chart if combo fails
+    }
+  }
+
+  // ─── Standard chart types ───────────────────────────────────────────────
+  let pptxChartType = pres.charts.BAR;
+  if (ct === "area") pptxChartType = pres.charts.AREA;
+  else if (ct === "pie") pptxChartType = pres.charts.PIE;
+  else if (ct === "doughnut" || ct === "donut") pptxChartType = pres.charts.DOUGHNUT;
+  else if (ct === "line") pptxChartType = pres.charts.AREA; // Prefer area over line for visual weight
+  else if (ct === "radar" || ct === "spider") pptxChartType = pres.charts.RADAR;
+  else if (ct === "scatter" || ct === "xy") pptxChartType = pres.charts.SCATTER;
+  else if (ct === "bubble") pptxChartType = pres.charts.BUBBLE;
+  else if (ct.includes("stacked")) pptxChartType = pres.charts.BAR_STACKED;
+
+  // Determine colors: use per-element colors for single-series with 3+ categories
+  let chartColors;
+  if (series.length === 1 && categories.length >= 3) {
+    chartColors = getPerElementColors(categories.length);
+  } else if (series.length >= 3) {
+    chartColors = getPerElementColors(series.length);
+  } else {
+    chartColors = [palette.primary, palette.accent, palette.secondary, "C084FC"];
+  }
+
   const chartOpts = {
     x: MARGIN, y: CONTENT_TOP, w: CONTENT_W, h: CONTENT_H,
     showTitle: false,
@@ -443,16 +598,47 @@ function addChartSlide(header, chartType, chartData) {
     legendPos: "b",
     catAxisLabelColor: palette.text_dark,
     valAxisLabelColor: palette.text_dark,
-    chartColors: [palette.primary, palette.accent, palette.secondary, "C084FC"],
-    shadow: makeShadow(),
+    chartColors: chartColors,
     catAxisLabelFontSize: 9,
     valAxisLabelFontSize: 9,
+    // 3D bevel effect on individual bars (not chart area)
+    bar3d: (ct === "bar" || ct === "column_clustered") ? true : undefined,
   };
 
+  // Pie/Doughnut: shadow applies to the circular shape (not a surrounding box)
   if (ct === "pie" || ct === "doughnut" || ct === "donut") {
+    chartOpts.shadow = chartShadow;
     chartOpts.showPercent = true;
     chartOpts.showValue = false;
     chartOpts.dataLabelColor = palette.text_dark;
+    chartOpts.dataLabelFontSize = 12;
+    // Per-slice colors for pie/doughnut
+    chartOpts.chartColors = getPerElementColors(categories.length);
+  }
+
+  // Radar specific
+  if (ct === "radar" || ct === "spider") {
+    chartOpts.radarStyle = "pointed";
+    chartOpts.catAxisLabelFontSize = 8;
+  }
+
+  // Line specific
+  if (ct === "line") {
+    chartOpts.lineSize = 3;
+    chartOpts.lineSmooth = true;
+    chartOpts.showMarker = true;
+    chartOpts.markerSize = 6;
+  }
+
+  // Area specific
+  if (ct === "area") {
+    chartOpts.opacity = 70;
+  }
+
+  // Stacked bar - show legend always
+  if (ct.includes("stacked")) {
+    chartOpts.showLegend = true;
+    chartOpts.barGrouping = ct.includes("100") ? "percentStacked" : "stacked";
   }
 
   slide.addChart(pptxChartType, chartSeries, chartOpts);
@@ -485,12 +671,13 @@ function addSmartArtSlide(header, items, diagramType) {
 
     cleanItems.forEach((item, idx) => {
       const left = MARGIN + idx * (boxW + gap);
+      const baseColor = colors[idx % colors.length];
 
-      // Shape with solid fill (not transparent) for clear differentiation from bg
+      // Solid colored shape with shadow
       slide.addShape(pres.shapes.ROUNDED_RECTANGLE, {
         x: left, y: top, w: boxW, h: boxH,
-        fill: { color: colors[idx % colors.length] },
-        line: { type: "none" },
+        fill: { color: baseColor },
+        line: { color: lightenColor(baseColor, 0.4), pt: 1.5 },
         rectRadius: 0.05,
         shadow: makeShadow(),
       });
@@ -498,7 +685,7 @@ function addSmartArtSlide(header, items, diagramType) {
       // Step number circle (white on purple)
       slide.addShape(pres.shapes.OVAL, {
         x: left + boxW / 2 - 0.14, y: top + 0.12, w: 0.28, h: 0.28,
-        fill: { color: "FFFFFF", transparency: 20 },
+        fill: { color: "FFFFFF" },
         line: { type: "none" },
       });
       slide.addText(String(idx + 1), {
@@ -536,22 +723,27 @@ function addSmartArtSlide(header, items, diagramType) {
     cleanItems.forEach((item, idx) => {
       const y = CONTENT_TOP + idx * (cardH + 0.06);
       const left = MARGIN + (CONTENT_W - cardW) / 2;
+      const baseColor = colors[idx % colors.length];
 
-      // Solid purple card
+      // Solid colored card with shadow
       slide.addShape(pres.shapes.ROUNDED_RECTANGLE, {
         x: left, y: y, w: cardW, h: cardH,
-        fill: { color: colors[idx % colors.length] },
-        line: { type: "none" },
+        fill: { color: baseColor },
+        line: { color: lightenColor(baseColor, 0.4), pt: 1.5 },
         rectRadius: 0.04,
         shadow: makeShadow(),
       });
 
       // Number badge
+      slide.addShape(pres.shapes.OVAL, {
+        x: left + 0.12, y: y + (cardH - 0.26) / 2, w: 0.26, h: 0.26,
+        fill: { color: "FFFFFF" },
+        line: { type: "none" },
+      });
       slide.addText(String(idx + 1), {
         x: left + 0.12, y: y + (cardH - 0.26) / 2, w: 0.26, h: 0.26,
         fontSize: 10, bold: true, color: colors[idx % colors.length],
         align: "center", valign: "middle",
-        shape: { type: pres.shapes.OVAL, fill: { color: "FFFFFF", transparency: 20 } },
       });
 
       // Text - white on colored shape
@@ -578,12 +770,13 @@ function addSmartArtSlide(header, items, diagramType) {
       const col = idx % numCols;
       const left = MARGIN + col * (boxW + gap);
       const y = top + row * (boxH + gap);
+      const baseColor = colors[idx % colors.length];
 
-      // Solid purple card - clear contrast with light bg
+      // Solid colored card with shadow
       slide.addShape(pres.shapes.ROUNDED_RECTANGLE, {
         x: left, y: y, w: boxW, h: boxH,
-        fill: { color: colors[idx % colors.length] },
-        line: { type: "none" },
+        fill: { color: baseColor },
+        line: { color: lightenColor(baseColor, 0.4), pt: 1.5 },
         rectRadius: 0.05,
         shadow: makeShadow(),
       });
@@ -591,7 +784,7 @@ function addSmartArtSlide(header, items, diagramType) {
       // Number badge (white circle on colored card)
       slide.addShape(pres.shapes.OVAL, {
         x: left + 0.12, y: y + 0.1, w: 0.26, h: 0.26,
-        fill: { color: "FFFFFF", transparency: 20 },
+        fill: { color: "FFFFFF" },
         line: { type: "none" },
       });
       slide.addText(String(idx + 1), {

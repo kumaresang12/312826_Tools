@@ -39,8 +39,8 @@ Design Rules:
 - Limit text per slide: max 6-7 bullet points, each concise (14-32 words).
 - Use SmartArt (process, cycle, pyramid, matrix) for ANY set of 3-6 related concepts.
 - Use charts for ANY numeric or trend data, even approximations from evidence.
-  - PREFER bar charts or area charts over line charts for visual weight.
-  - Use pie/doughnut charts for composition/percentage breakdowns.
+  - PREFER diverse chart types: bar, area, pie, doughnut, stacked_bar, radar, funnel, combo.
+  - Use pie/doughnut for percentage breakdowns, area/line for trends, radar for scoring.
   - Use stacked bar for multi-series comparisons.
 - Use two_column layout for comparisons, before/after, risk/mitigation, invest/benefit.
 - Place KPI callouts prominently when 2-4 key metrics exist.
@@ -110,6 +110,9 @@ Chart-First Bias:
   - You MUST introduce or enrich a chart.
   - Charts are allowed alongside explanatory bullets.
 - Charts are not limited to dedicated chart slides.
+- Vary chart types: percentage data → pie/doughnut; time-series → area/line;
+  multi-dimensional → radar; stages/pipeline → funnel; volume+rate → combo (bar+line);
+  parts-of-whole → stacked_bar. Do NOT default everything to bar.
 
 Two-Column Usage:
 - Use layout: "two_column" for:
@@ -145,6 +148,33 @@ Slide Splitting Rule:
 - If a topic results in excessive content density:
   - Split into sequential slides (e.g., "Topic (1/2)", "Topic (2/2)")
 - Do NOT reduce bullet word count to avoid splitting.
+
+----------------------------------------------------------------
+LAYOUT DISTRIBUTION RULE (MANDATORY — NO EXCEPTIONS)
+----------------------------------------------------------------
+
+Your deck MUST contain a MIX of layouts. Bullet-only decks are UNACCEPTABLE.
+
+Minimum layout variety (for decks with 8+ slides):
+- At least 1 smartart slide (process, cycle, pyramid, or matrix)
+- At least 1 chart slide (bar, area, pie, stacked_bar — even with estimated data)
+- At least 1 two_column slide (for any comparison, contrast, or dual-narrative content)
+- At least 1 table slide (for structured multi-row data)
+- NEVER have more than 2 consecutive bullet_standard slides
+
+Layout Selection Guide:
+- 3-6 related concepts/phases/pillars → smartart (ALWAYS, no exceptions)
+- Any numeric data, KPIs, trends, percentages → chart
+- Before/After, Risk/Mitigation, Current/Future → two_column
+- Structured data with 3+ rows and 2+ columns → table
+- Sequential steps or timelines → smartart with diagram_type: "process"
+- Hierarchical relationships → smartart with diagram_type: "pyramid"
+- Interconnected concepts → smartart with diagram_type: "cycle"
+- Categorization grids → smartart with diagram_type: "matrix"
+
+If the input lacks explicit numeric data but contains qualitative comparisons,
+CREATE a chart with estimated/inferred values tagged with <inferred>.
+A visually rich deck with minor inference is better than a text-wall deck.
 
 ----------------------------------------------------------------
 SUGGESTED SLIDE FLOW (STRUCTURE ENFORCED)
@@ -272,7 +302,7 @@ JSON OUTPUT STRUCTURE (STRICT – DO NOT MODIFY)
           "rows": []
         },
         "chart": {
-          "type": "bar|area|pie|doughnut|stacked_bar|waterfall",
+          "type": "bar|area|pie|doughnut|stacked_bar|waterfall|radar|scatter|line|funnel|combo",
           "x_label": "",
           "y_label": "",
           "x_unit": "",

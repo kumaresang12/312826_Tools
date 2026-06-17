@@ -147,7 +147,7 @@ input_schema:
               minimum: 512
               maximum: 128000
               description: 'Max LLM output tokens for summary/blueprint calls.'
-              default: 2500
+              default: 100000
         - anyOf:
             - required: ['chat_history']
             - required: ['agent_outputs']

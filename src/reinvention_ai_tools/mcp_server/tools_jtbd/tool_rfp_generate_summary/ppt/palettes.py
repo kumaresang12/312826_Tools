@@ -55,10 +55,10 @@ PALETTES: dict[str, Palette] = {
     "accenture_navy": Palette(
         name="Accenture Navy",
         primary="#A100FF",
-        secondary="#0D1B2A",
+        secondary="#002060",
         accent="#5C33FF",
         bg="#F0F2F5",
-        text_dark="#0D1B2A",
+        text_dark="#002060",
         text_light="#FFFFFF",
     ),
     "purple_slate": Palette(

@@ -101,6 +101,8 @@ def _build_notification_payload(
     key: Optional[str] = None,
     success: bool = True,
     error_message: Optional[str] = None,
+    fallback_used: bool = False,
+    fallback_reason: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build the notification payload from tool execution context."""
     iss = auth_claims.get("iss", "")
@@ -119,6 +121,11 @@ def _build_notification_payload(
             key_details.append({"label": "Artifact", "value": artifact_uri})
     if bucket:
         key_details.append({"label": "Bucket", "value": bucket})
+
+    if fallback_used:
+        key_details.append({"label": "Fallback", "value": "true"})
+        if fallback_reason:
+            key_details.append({"label": "Fallback reason", "value": fallback_reason[:500]})
 
     if success:
         filename = _extract_filename_from_key(key)
@@ -182,6 +189,8 @@ async def publish_tool_completion_notification(
     key: Optional[str] = None,
     success: bool = True,
     error_message: Optional[str] = None,
+    fallback_used: bool = False,
+    fallback_reason: Optional[str] = None,
 ) -> None:
     """Publish a notification for tool completion or failure. Fire-and-forget — errors are logged only."""
     if not raw_token:
@@ -198,6 +207,7 @@ async def publish_tool_completion_notification(
             tool_name, elapsed_seconds, auth_claims,
             bucket=bucket, key=key,
             success=success, error_message=error_message,
+            fallback_used=fallback_used, fallback_reason=fallback_reason,
         )
         headers = {
             "Authorization": f"Bearer {raw_token}",

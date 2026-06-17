@@ -123,7 +123,9 @@ class ArtifactService:
         deterministic_suffix = hashlib.sha256(normalized_idempotency_key.encode("utf-8")).hexdigest()[
             : cls._SLUG_SUFFIX_LEN
         ]
-        return f"{safe_stem}-{deterministic_suffix}"
+        seconds = datetime.utcnow().strftime("%S")
+        nonce = uuid.uuid4().hex[:8]
+        return f"{safe_stem}{seconds}-{deterministic_suffix}-{nonce}"
 
     @staticmethod
     def _build_versioned_object_name(
