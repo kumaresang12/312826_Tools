@@ -122,10 +122,12 @@ def _build_notification_payload(
     if bucket:
         key_details.append({"label": "Bucket", "value": bucket})
 
-    if fallback_used:
-        key_details.append({"label": "Fallback", "value": "true"})
-        if fallback_reason:
-            key_details.append({"label": "Fallback reason", "value": fallback_reason[:500]})
+    # Always include fallback fields for consistency
+    key_details.append({"label": "Fallback", "value": "true" if fallback_used else "false"})
+    key_details.append({
+        "label": "Fallback reason",
+        "value": fallback_reason[:500] if fallback_used and fallback_reason else "None"
+    })
 
     if success:
         filename = _extract_filename_from_key(key)
