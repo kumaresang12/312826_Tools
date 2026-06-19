@@ -244,10 +244,23 @@ def infer_best_chart_type(chart_data: dict[str, Any], header: str = "") -> str:
 
     # Get first series values
     first_values = (series[0].get("values") or []) if series else []
+    numeric_values: list[float] = []
+    for value in first_values:
+        if isinstance(value, (int, float)):
+            numeric_values.append(float(value))
+            continue
+        if isinstance(value, str):
+            candidate = value.strip().replace(",", "")
+            if not candidate:
+                continue
+            try:
+                numeric_values.append(float(candidate))
+            except ValueError:
+                continue
 
     # Check if data looks like percentages summing to ~100
     is_percentage = _PERCENTAGE_UNIT_RE.search(y_unit) is not None
-    values_sum = sum(v for v in first_values if isinstance(v, (int, float)))
+    values_sum = sum(numeric_values)
 
     # Single series: consider pie/doughnut
     if num_series == 1:
@@ -262,9 +275,12 @@ def infer_best_chart_type(chart_data: dict[str, Any], header: str = "") -> str:
         return "area"
 
     # Descending values → funnel
-    if num_series == 1 and num_categories >= 3:
-        if all(first_values[i] >= first_values[i + 1] for i in range(len(first_values) - 1) if i + 1 < len(first_values)):
-            if first_values[0] > 0 and first_values[-1] < first_values[0] * 0.6:
+    if num_series == 1 and len(numeric_values) >= 3:
+        if all(
+            numeric_values[i] >= numeric_values[i + 1]
+            for i in range(len(numeric_values) - 1)
+        ):
+            if numeric_values[0] > 0 and numeric_values[-1] < numeric_values[0] * 0.6:
                 return "funnel"
 
     # Header-based detection

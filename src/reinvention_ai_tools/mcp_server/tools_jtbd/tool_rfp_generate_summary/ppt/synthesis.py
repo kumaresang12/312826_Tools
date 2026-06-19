@@ -753,10 +753,11 @@ def proposal_blueprint_to_synthesis(
             if items:
                 ppt_payload.append({"type": "smartart", "header": title, "items": items, "diagram_type": diagram_type, "purpose": purpose, "source_quotes": source_quotes, "slide_id": slide_id, "speaker_notes": speaker_notes})
             else:
+                fallback_source = content.get("bullets_left") or content.get("bullets_right")
                 bullets_fb = _coerce_list_preserving_inferred(
-                    content.get("bullets_left") or content.get("bullets_right"),
+                    fallback_source,
                     max_items=max_bullets_for_blueprint(
-                        content.get("bullets_left") if isinstance(content.get("bullets_left"), list) else [],
+                        fallback_source if isinstance(fallback_source, list) else [],
                         slide_type="bullet_standard",
                     ),
                     sanitize_text=sanitize_text,

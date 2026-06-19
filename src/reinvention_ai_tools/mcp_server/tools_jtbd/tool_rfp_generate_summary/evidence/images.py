@@ -26,7 +26,7 @@ def extract_images_from_docx(content: bytes) -> list[tuple[bytes, str]]:
     try:
         with zipfile.ZipFile(BytesIO(content)) as archive:
             for name in archive.namelist():
-                if name.startswith("word/media/") and "/" in name.replace("word/media/", ""):
+                if name.startswith("word/media/") and "/" not in name.replace("word/media/", ""):
                     ext = name.split(".")[-1].lower() if "." in name else "png"
                     if ext not in ("png", "jpg", "jpeg", "gif", "emf", "wmf"):
                         continue
@@ -75,7 +75,7 @@ def extract_images_from_xlsx(content: bytes) -> list[tuple[bytes, str]]:
     try:
         with zipfile.ZipFile(BytesIO(content)) as archive:
             for name in archive.namelist():
-                if name.startswith("xl/media/") and "/" in name.replace("xl/media/", ""):
+                if name.startswith("xl/media/") and "/" not in name.replace("xl/media/", ""):
                     ext = name.split(".")[-1].lower() if "." in name else "png"
                     if ext not in ("png", "jpg", "jpeg", "gif"):
                         continue
