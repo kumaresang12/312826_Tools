@@ -144,6 +144,8 @@ def schedule_notification(
     bucket: Optional[str] = None,
     key: Optional[str] = None,
     error_message: Optional[str] = None,
+    fallback_used: bool = False,
+    fallback_reason: Optional[str] = None,
 ) -> None:
     """Schedule a fire-and-forget notification as a background task.
 
@@ -163,6 +165,8 @@ def schedule_notification(
             key=key,
             success=success,
             error_message=error_message,
+            fallback_used=fallback_used,
+            fallback_reason=fallback_reason,
         )
     )
     _background_tasks.add(task)

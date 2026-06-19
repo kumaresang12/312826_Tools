@@ -179,6 +179,10 @@ def render_with_pptxgenjs(
             len(pptx_bytes),
             len(synthesis.get("ppt_payload", [])),
         )
+
+        # Post-process: apply real OOXML bevel + shadow to shapes via python-pptx
+        pptx_bytes = _postprocess_bevel_shadow(pptx_bytes)
+
         return pptx_bytes
 
     except subprocess.TimeoutExpired:
@@ -193,3 +197,147 @@ def render_with_pptxgenjs(
                 shutil.rmtree(tmp_dir)
             except Exception:
                 pass
+
+
+def _postprocess_bevel_shadow(pptx_bytes: bytes) -> bytes:
+    """Apply real OOXML 3D bevel and shadow effects to shapes in the PPTX.
+
+    This post-processes the pptxgenjs output using python-pptx to inject:
+    - a:sp3d with bevelT (Round preset) for 3D raised effect on shapes
+    - a:effectLst with outerShdw (Bottom Right) for drop shadow on tables/charts
+
+    These are native PowerPoint 3D Format properties that pptxgenjs cannot produce.
+    """
+    try:
+        import io
+
+        from lxml import etree
+        from pptx import Presentation
+        from pptx.oxml.ns import qn
+
+        prs = Presentation(io.BytesIO(pptx_bytes))
+
+        for slide in prs.slides:
+            for shape in slide.shapes:
+                try:
+                    _apply_bevel_to_shape(shape, qn, etree)
+                except Exception:
+                    continue
+
+                # Also apply to chart series if shape has a chart
+                if shape.has_chart:
+                    try:
+                        _apply_bevel_to_chart_series(shape.chart, qn, etree)
+                    except Exception:
+                        pass
+
+                # Apply to table cells if shape has a table
+                if shape.has_table:
+                    try:
+                        _apply_shadow_to_table(shape, qn, etree)
+                    except Exception:
+                        pass
+
+        out = io.BytesIO()
+        prs.save(out)
+        result = out.getvalue()
+        logger.debug("postprocess_bevel_shadow_success: size=%s", len(result))
+        return result
+
+    except Exception as exc:
+        logger.debug("postprocess_bevel_shadow_failed: %s - returning original", str(exc))
+        return pptx_bytes
+
+
+def _apply_bevel_to_shape(shape, qn, etree):
+    """Add 3D bevel (Round) to a shape's spPr for raised visual effect."""
+    sp = shape._element
+
+    # Find spPr - could be under p:spPr or directly
+    spPr = sp.find(qn("p:spPr"))
+    if spPr is None:
+        return
+
+    # Skip shapes that are just thin lines/accents (height < 0.1 inch = 91440 EMU)
+    ext = spPr.find(f".//{qn('a:ext')}")
+    if ext is not None:
+        cy = int(ext.get("cy", "0"))
+        if cy < 91440:
+            return
+
+    # Check if shape has a solid or gradient fill (skip unfilled shapes)
+    has_fill = spPr.find(qn("a:solidFill")) is not None or spPr.find(qn("a:gradFill")) is not None
+    if not has_fill:
+        return
+
+    # Add sp3d with bevel if not already present
+    existing_sp3d = spPr.find(qn("a:sp3d"))
+    if existing_sp3d is not None:
+        return  # Already has 3D effect
+
+    # Create sp3d element with Round bevel (top) - subtle raised effect
+    sp3d = etree.SubElement(spPr, qn("a:sp3d"))
+    bevelT = etree.SubElement(sp3d, qn("a:bevelT"))
+    bevelT.set("w", "38100")   # 3pt width
+    bevelT.set("h", "25400")   # 2pt height
+    bevelT.set("prst", "circle")  # Round preset
+
+
+def _apply_bevel_to_chart_series(chart, qn, etree):
+    """Add 3D bevel to each chart series for raised bar/slice effect."""
+    from pptx.oxml import parse_xml
+
+    for series_obj in chart.series:
+        try:
+            ser_el = series_obj._element
+            spPr = ser_el.find(qn("c:spPr"))
+            if spPr is None:
+                spPr = etree.SubElement(ser_el, qn("c:spPr"))
+
+            # Add bevel if not present
+            if spPr.find(qn("a:sp3d")) is None:
+                sp3d = etree.SubElement(spPr, qn("a:sp3d"))
+                bevelT = etree.SubElement(sp3d, qn("a:bevelT"))
+                bevelT.set("w", "25400")
+                bevelT.set("h", "19050")
+                bevelT.set("prst", "circle")
+
+            # Add shadow to series if not present
+            if spPr.find(qn("a:effectLst")) is None:
+                effect_xml = (
+                    '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                    '<a:outerShdw blurRad="50800" dist="38100" dir="2700000" algn="tl" rotWithShape="0">'
+                    '<a:srgbClr val="000000"><a:alpha val="10000"/></a:srgbClr>'
+                    '</a:outerShdw></a:effectLst>'
+                )
+                spPr.append(parse_xml(effect_xml))
+        except Exception:
+            continue
+
+
+def _apply_shadow_to_table(shape, qn, etree):
+    """Add shadow and bevel to the table shape frame for depth effect."""
+    from pptx.oxml import parse_xml
+
+    sp = shape._element
+    spPr = sp.find(qn("p:spPr"))
+    if spPr is None:
+        return
+
+    # Add shadow (Bottom Right) to table frame
+    if spPr.find(qn("a:effectLst")) is None:
+        effect_xml = (
+            '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<a:outerShdw blurRad="63500" dist="38100" dir="2700000" algn="tl" rotWithShape="0">'
+            '<a:srgbClr val="000000"><a:alpha val="15000"/></a:srgbClr>'
+            '</a:outerShdw></a:effectLst>'
+        )
+        spPr.append(parse_xml(effect_xml))
+
+    # Add 3D bevel to table frame
+    if spPr.find(qn("a:sp3d")) is None:
+        sp3d = etree.SubElement(spPr, qn("a:sp3d"))
+        bevelT = etree.SubElement(sp3d, qn("a:bevelT"))
+        bevelT.set("w", "25400")
+        bevelT.set("h", "19050")
+        bevelT.set("prst", "angle")  # Angle bevel for tables

@@ -1010,7 +1010,7 @@ class CumulativeSummaryTool(ToolBase):
         api_version = _llm_api_version()
         temperature_param = float(params.get("temperature", _llm_temperature_default()))
         temperature = _llm_temperature_for_request(temperature_param, api_base)
-        requested_max_tokens = int(params.get("max_tokens", 2500))
+        requested_max_tokens = int(params.get("max_tokens", 16000))
         max_tokens = max(1, min(_MAX_OUTPUT_TOKENS_PER_CALL, requested_max_tokens))
 
         summary_model = str(policy.get("summary_model") or "").strip()

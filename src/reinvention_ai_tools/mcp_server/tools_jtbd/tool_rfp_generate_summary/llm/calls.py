@@ -315,7 +315,7 @@ async def generate_structured_summary_with_llm(
             if structured.get("image_url"):
                 visual_hints.append(f"Image: {structured.get('image_url')}")
 
-    raw_combined = "\n\n".join(evidence_parts)[:18000]
+    raw_combined = "\n\n".join(evidence_parts)[:40000]
     if not raw_combined.strip():
         return ""
 
@@ -421,7 +421,7 @@ async def run_excel_analysis_llm(
                 {"role": "user", "content": prompt},
             ],
             "temperature": float(temperature),
-            "max_tokens": 4096,
+            "max_tokens": 16384,
         }
         provider = litellm_provider_from_model(litellm_model_name)
         if provider:
@@ -470,7 +470,7 @@ async def generate_proposal_deck_blueprint_llm(
     if not (input_text.strip() and model and api_key):
         return None
     full_text = input_text.strip()
-    chunks = chunk_text_for_llm(full_text, 12000, 500)
+    chunks = chunk_text_for_llm(full_text, 40000, 500)
     if not chunks:
         return None
 
@@ -549,7 +549,50 @@ async def generate_proposal_deck_blueprint_llm(
             except json.JSONDecodeError:
                 pass
     if current is None:
-        return None
+        # Blueprint JSON parsing failed — log and retry with simpler instruction
+        try:
+            logger.warning(
+                "blueprint_json_parse_failed",
+                content_preview=content[:300] if content else "(empty)",
+                content_len=len(content) if content else 0,
+            )
+        except Exception:
+            pass
+        # Retry: ask for a simpler JSON response
+        retry_instruction = (
+            "Your previous response could not be parsed as valid JSON. "
+            "Please output ONLY a valid JSON object with this structure: "
+            '{"deck_title": "...", "slides": [...]}. '
+            "Include at least 10 slides covering all major topics from the input. "
+            "Use ONLY information from the input — do NOT invent any facts. "
+            "Return ONLY the JSON object, no markdown, no explanation."
+        )
+        retry_content = await _call_llm_async(
+            [
+                {"role": "system", "content": proposal_deck_blueprint_system},
+                {"role": "user", "content": f"{first_content}\n\n{retry_instruction}"},
+            ],
+            "blueprint_retry_parse_failed",
+        )
+        if retry_content:
+            retry_content = normalize_blueprint_llm_content(retry_content, 50000)
+            retry_json = extract_first_json_object(retry_content)
+            if retry_json:
+                try:
+                    retry_parsed = json.loads(retry_json)
+                    if isinstance(retry_parsed, dict):
+                        retry_slides = retry_parsed.get("slides") or retry_parsed.get("Slides")
+                        if isinstance(retry_slides, list) and len(retry_slides) >= 1:
+                            retry_parsed["slides"] = retry_slides
+                            current = retry_parsed
+                            try:
+                                logger.info("blueprint_retry_parse_success", slide_count=len(retry_slides))
+                            except Exception:
+                                pass
+                except json.JSONDecodeError:
+                    pass
+        if current is None:
+            return None
 
     for i, chunk in enumerate(chunks[1:], start=2):
         merge_user = (
@@ -578,5 +621,54 @@ async def generate_proposal_deck_blueprint_llm(
                         current = merged
             except json.JSONDecodeError:
                 pass
+
+    # Guard: if blueprint has too few slides, retry once with explicit instruction
+    _MIN_BLUEPRINT_SLIDES = 8
+    if current is not None:
+        bp_slides = current.get("slides") or current.get("Slides") or []
+        if isinstance(bp_slides, list) and 1 <= len(bp_slides) < _MIN_BLUEPRINT_SLIDES:
+            try:
+                logger.info(
+                    "blueprint_too_short_retrying",
+                    slide_count=len(bp_slides),
+                    min_required=_MIN_BLUEPRINT_SLIDES,
+                )
+            except Exception:
+                pass
+            retry_instruction = (
+                f"IMPORTANT: Your previous output only produced {len(bp_slides)} slides. "
+                f"The input document contains substantial content that MUST be fully represented. "
+                f"Re-read ALL the input below carefully and produce AT LEAST {_MIN_BLUEPRINT_SLIDES} content slides. "
+                "Cover EVERY major topic, section, and data point from the input. "
+                "Use ONLY information from the input — do NOT invent or assume any facts. "
+                "If a statement is inferred from context (not directly stated), prefix it with <inferred>. "
+                "Vary layouts: include smartart, chart, two_column, and table slides where the data supports it. "
+                "Return ONLY valid JSON."
+            )
+            retry_content = await _call_llm_async(
+                [
+                    {"role": "system", "content": proposal_deck_blueprint_system},
+                    {"role": "user", "content": f"{first_content}\n\n{retry_instruction}"},
+                ],
+                "blueprint_retry_short",
+            )
+            if retry_content:
+                retry_content = normalize_blueprint_llm_content(retry_content, 50000)
+                retry_json = extract_first_json_object(retry_content)
+                if retry_json:
+                    try:
+                        retry_parsed = json.loads(retry_json)
+                        if isinstance(retry_parsed, dict):
+                            retry_slides = retry_parsed.get("slides") or retry_parsed.get("Slides") or []
+                            if isinstance(retry_slides, list) and len(retry_slides) >= len(bp_slides):
+                                retry_parsed["slides"] = retry_slides
+                                current = retry_parsed
+                                try:
+                                    logger.info("blueprint_retry_success", new_slide_count=len(retry_slides))
+                                except Exception:
+                                    pass
+                    except json.JSONDecodeError:
+                        pass
+
     return current
 

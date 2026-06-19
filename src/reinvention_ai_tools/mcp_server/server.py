@@ -454,12 +454,22 @@ def _register_registry_tools() -> None:
             if _notify and auth_user:
                 _bucket = None
                 _key = None
+                _fallback_used = False
+                _fallback_reason = None
                 if isinstance(result_to_cache, dict):
                     _bucket = result_to_cache.get("bucket")
                     _key = result_to_cache.get("key")
+                    _metrics = result_to_cache.get("metrics")
+                    if isinstance(_metrics, dict):
+                        _fallback_used = bool(_metrics.get("fallback_used"))
+                        _fallback_reason = _metrics.get("fallback_reason")
                 elif hasattr(result, "bucket"):
                     _bucket = getattr(result, "bucket", None)
                     _key = getattr(result, "key", None)
+                    _metrics = getattr(result, "metrics", None)
+                    if isinstance(_metrics, dict):
+                        _fallback_used = bool(_metrics.get("fallback_used"))
+                        _fallback_reason = _metrics.get("fallback_reason")
                 schedule_notification(
                     tool_name=_tool_name,
                     elapsed_seconds=(time.monotonic() - _start),
@@ -467,6 +477,8 @@ def _register_registry_tools() -> None:
                     success=True,
                     bucket=_bucket,
                     key=_key,
+                    fallback_used=_fallback_used,
+                    fallback_reason=_fallback_reason,
                 )
 
             return result

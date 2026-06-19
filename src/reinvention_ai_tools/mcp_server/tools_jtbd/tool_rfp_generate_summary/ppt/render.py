@@ -19,6 +19,7 @@ from pptx.util import Emu, Inches, Pt
 from .enforcement import apply_deck_enforcements
 from .palettes import Palette, get_palette, hex_to_rgb
 from .smartart import add_smartart_slide
+from .._text_utils import max_bullets_for_content, max_bullets_for_blueprint
 
 logger = logging.getLogger(__name__)
 
@@ -229,6 +230,54 @@ def _apply_shadow(shape, *, blur_pt: int = 6, offset_pt: int = 3, opacity: float
         )
         effect_elem = parse_xml(effect_xml)
         spPr.append(effect_elem)
+    except Exception:
+        pass
+
+
+def _apply_series_shadow_and_bevel(chart, chart_enum) -> None:
+    """Apply shadow and bevel to individual chart series (bars, pie slices) not the chart frame.
+
+    This manipulates the OOXML directly to add effectLst (shadow) and sp3d (bevel)
+    to each series' spPr element.
+    """
+    try:
+        from lxml import etree
+        from pptx.oxml import parse_xml
+
+        # Shadow XML for individual series shapes (Bottom Right, subtle)
+        shadow_xml = (
+            '<a:effectLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<a:outerShdw blurRad="50800" dist="38100" dir="2700000" algn="tl" rotWithShape="0">'
+            '<a:srgbClr val="000000"><a:alpha val="12000"/></a:srgbClr>'
+            '</a:outerShdw></a:effectLst>'
+        )
+
+        # Bevel (Round) XML for 3D depth on individual shapes
+        bevel_xml = (
+            '<a:sp3d xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<a:bevelT w="25400" h="25400" prst="circle"/>'
+            '</a:sp3d>'
+        )
+
+        for series_obj in chart.series:
+            try:
+                ser_element = series_obj._element
+                # Find or create spPr for the series
+                spPr = ser_element.find(qn("c:spPr"))
+                if spPr is None:
+                    spPr = etree.SubElement(ser_element, qn("c:spPr"))
+
+                # Add shadow (effectLst) to series spPr
+                for old in spPr.findall(qn("a:effectLst")):
+                    spPr.remove(old)
+                spPr.append(parse_xml(shadow_xml))
+
+                # Add bevel (sp3d) to series spPr
+                for old in spPr.findall(qn("a:sp3d")):
+                    spPr.remove(old)
+                spPr.append(parse_xml(bevel_xml))
+            except Exception:
+                continue
     except Exception:
         pass
 
@@ -636,6 +685,9 @@ def _add_two_column_slide(
     if palette:
         _apply_slide_background(slide, palette)
     _set_slide_title(slide, presentation, header, sanitize_header=sanitize_header)
+    # Add accent underline beneath title
+    if palette:
+        _add_underline_accent(slide, Inches(0.5), Inches(1.35), Inches(1.8), palette)
     num_cols = max(2, len([c for c in columns if isinstance(c, dict)]))
     left_margin = Inches(0.5)
     gap = Inches(0.25)
@@ -712,6 +764,9 @@ def _add_table_slide(
     if palette:
         _apply_slide_background(slide, palette)
     _set_slide_title(slide, presentation, header, sanitize_header=sanitize_header)
+    # Add accent underline beneath title
+    if palette:
+        _add_underline_accent(slide, Inches(0.8), Inches(1.55), Inches(1.8), palette)
 
     clean_headers = coerce_clean_list(headers, 8, 64)
     clean_rows: list[list[str]] = []
@@ -742,10 +797,9 @@ def _add_table_slide(
     table = table_shape.table
 
     header_bg = _palette_color(palette, "primary") if palette else RGBColor(98, 39, 214)
-    bg_hex = (palette.bg if palette else "#FFFFFF")
-    bg_r, bg_g, bg_b = hex_to_rgb(bg_hex)
-    row_even = RGBColor(min(255, bg_r + 5), min(255, bg_g + 5), min(255, bg_b + 5))
-    row_odd = RGBColor(max(0, bg_r - 10), max(0, bg_g - 10), max(0, bg_b - 10))
+    # Stronger alternating row colors for clear header vs content distinction
+    row_even = RGBColor(238, 242, 247)  # Light blue-gray tint
+    row_odd = RGBColor(255, 255, 255)   # White
 
     for c in range(col_count):
         h = clean_headers[c] if c < len(clean_headers) else f"Column {c + 1}"
@@ -774,6 +828,9 @@ def _add_table_slide(
             p.alignment = PP_ALIGN.CENTER
             cell.fill.solid()
             cell.fill.fore_color.rgb = row_even if r % 2 == 0 else row_odd
+
+    # Apply shadow to the table shape for visual depth
+    _apply_shadow(table_shape, blur_pt=5, offset_pt=3, opacity=0.15)
 
 
 def _fetch_image_bytes(image_url: str) -> bytes | None:
@@ -865,17 +922,20 @@ def _add_chart_slide(
     if palette:
         _apply_slide_background(slide, palette)
     _set_slide_title(slide, presentation, header, sanitize_header=sanitize_header)
+    # Add accent underline beneath title
+    if palette:
+        _add_underline_accent(slide, Inches(0.6), Inches(1.45), Inches(1.8), palette)
 
     categories = chart_data.get("categories") if isinstance(chart_data.get("categories"), list) else []
-    categories = [sanitize_text(c, 40) for c in categories[:10] if sanitize_text(c, 40)]
+    categories = [sanitize_text(c, 40) for c in categories[:12] if sanitize_text(c, 40)]
     series = chart_data.get("series") if isinstance(chart_data.get("series"), list) else []
     clean_series: list[dict[str, Any]] = []
-    for ser in series[:3]:
+    for ser in series[:6]:
         if not isinstance(ser, dict):
             continue
         name = sanitize_text(ser.get("name", "Series"), 36) or "Series"
         vals = ser.get("values") if isinstance(ser.get("values"), list) else []
-        numeric_vals = [v for v in (parse_numeric(v) for v in vals[:10]) if v is not None]
+        numeric_vals = [v for v in (parse_numeric(v) for v in vals[:12]) if v is not None]
         if numeric_vals:
             clean_series.append({"name": name, "values": numeric_vals})
 
@@ -897,7 +957,30 @@ def _add_chart_slide(
                 data.add_series(ser["name"], usable_vals)
 
         ctype = str(chart_type or "bar").strip().lower()
-        chart_enum = XL_CHART_TYPE.PIE if ctype == "pie" else (XL_CHART_TYPE.LINE_MARKERS if ctype == "line" else XL_CHART_TYPE.COLUMN_CLUSTERED)
+        # Extended chart type mapping
+        if ctype == "pie":
+            chart_enum = XL_CHART_TYPE.PIE
+        elif ctype == "doughnut" or ctype == "donut":
+            chart_enum = XL_CHART_TYPE.DOUGHNUT
+        elif ctype == "line":
+            chart_enum = XL_CHART_TYPE.AREA  # Prefer area over line for visual weight
+        elif ctype == "area":
+            chart_enum = XL_CHART_TYPE.AREA
+        elif ctype in ("stacked_bar", "stacked", "bar_stacked"):
+            chart_enum = XL_CHART_TYPE.BAR_STACKED
+        elif ctype == "radar" or ctype == "spider":
+            chart_enum = XL_CHART_TYPE.RADAR_FILLED
+        elif ctype == "scatter" or ctype == "xy":
+            chart_enum = XL_CHART_TYPE.XY_SCATTER
+        elif ctype == "bubble":
+            chart_enum = XL_CHART_TYPE.BUBBLE
+        else:
+            chart_enum = XL_CHART_TYPE.COLUMN_CLUSTERED
+
+        # Funnel: render as horizontal bar chart (best fallback)
+        if ctype == "funnel":
+            chart_enum = XL_CHART_TYPE.BAR_CLUSTERED
+
         try:
             chart_shape = slide.shapes.add_chart(chart_enum, chart_left, chart_top, chart_width, chart_height, data)
             chart = chart_shape.chart
@@ -908,7 +991,7 @@ def _add_chart_slide(
                     chart.legend.position = XL_LEGEND_POSITION.BOTTOM
                 except Exception:
                     pass
-            if chart_enum != XL_CHART_TYPE.PIE:
+            if chart_enum not in (XL_CHART_TYPE.PIE, XL_CHART_TYPE.DOUGHNUT, XL_CHART_TYPE.RADAR_FILLED):
                 try:
                     if hasattr(chart, "category_axis"):
                         chart.category_axis.has_title = True
@@ -918,6 +1001,58 @@ def _add_chart_slide(
                         chart.value_axis.axis_title.text_frame.text = f"{y_label} ({y_unit})"
                 except Exception:
                     pass
+            # Enable data labels for visual clarity
+            try:
+                plot = chart.plots[0]
+                plot.has_data_labels = True
+                data_labels = plot.data_labels
+                data_labels.show_value = True
+                data_labels.show_category_name = False
+                if chart_enum in (XL_CHART_TYPE.PIE, XL_CHART_TYPE.DOUGHNUT):
+                    data_labels.show_percentage = True
+                    data_labels.show_value = False
+            except Exception:
+                pass
+            # Apply palette colors to chart series - use per-element colors for 3+ items
+            if palette:
+                try:
+                    # Extended colors for per-bar/per-slice coloring
+                    extended_colors = [
+                        palette.primary, palette.accent, palette.secondary,
+                        "#C084FC", "#6D28D9", "#9333EA", "#4F46E5", "#7C3AED",
+                        "#A855F7", "#8B5CF6", "#6366F1", "#818CF8",
+                    ]
+                    # Per-point coloring only for pie, doughnut, bar, column (not line/area/radar)
+                    supports_point_color = chart_enum in (
+                        XL_CHART_TYPE.PIE, XL_CHART_TYPE.DOUGHNUT,
+                        XL_CHART_TYPE.COLUMN_CLUSTERED, XL_CHART_TYPE.BAR_CLUSTERED,
+                    )
+                    if len(clean_series) == 1 and len(categories) >= 3 and supports_point_color:
+                        # Per-bar/per-slice coloring for single series
+                        series_obj = chart.series[0]
+                        for pt_idx in range(min(len(categories), len(series_obj.values))):
+                            try:
+                                color_hex = extended_colors[pt_idx % len(extended_colors)]
+                                r, g, b = hex_to_rgb(color_hex)
+                                point = series_obj.points[pt_idx]
+                                point.format.fill.solid()
+                                point.format.fill.fore_color.rgb = RGBColor(r, g, b)
+                            except Exception:
+                                break
+                    else:
+                        # Per-series coloring
+                        for idx_s, series_obj in enumerate(chart.series):
+                            color_hex = extended_colors[idx_s % len(extended_colors)]
+                            r, g, b = hex_to_rgb(color_hex)
+                            series_obj.format.fill.solid()
+                            series_obj.format.fill.fore_color.rgb = RGBColor(r, g, b)
+                except Exception:
+                    pass
+            # Apply shadow/bevel to individual chart series (bars/slices), NOT the chart frame
+            try:
+                _apply_series_shadow_and_bevel(chart, chart_enum)
+            except Exception:
+                pass
         except Exception:
             categories = []
 
@@ -962,18 +1097,6 @@ def _add_chart_slide(
             max_height_emu=int(note_h_max),
         )
 
-    axis_label_box = slide.shapes.add_textbox(
-        Inches(0.8),
-        chart_top - Inches(0.35),
-        presentation.slide_width - Inches(1.6),
-        Inches(0.3),
-    )
-    axis_tf = axis_label_box.text_frame
-    _enable_text_autofit(axis_tf)
-    _set_text_frame_padding(axis_tf, top=2, bottom=2, left=4, right=4)
-    axis_tf.text = f"X-axis: {x_label} ({x_unit}) | Y-axis: {y_label} ({y_unit})"
-    axis_tf.paragraphs[0].font.size = Pt(11)
-
 
 def _add_bullet_slide(
     presentation: Presentation,
@@ -991,6 +1114,11 @@ def _add_bullet_slide(
     if palette:
         _apply_slide_background(slide, palette)
     _set_slide_title(slide, presentation, header, sanitize_header=sanitize_header)
+
+    # Add accent underline beneath title for visual polish
+    if palette:
+        _add_underline_accent(slide, Inches(0.8), Inches(1.55), Inches(2.0), palette)
+
     lines = _clean_render_lines([str(x).strip() for x in bullets[:max_bullets] if str(x).strip()]) or ["No content available."]
     min_body_h = Inches(1.8)
     max_body_h = presentation.slide_height - Inches(2.2)
@@ -1008,6 +1136,8 @@ def _add_bullet_slide(
     tf = body_box.text_frame
     _set_text_frame_padding(tf, top=10, bottom=10, left=8, right=8)
     _enable_text_autofit(tf)
+    # Apply shadow for visual depth
+    _apply_shadow(body_box, blur_pt=4, offset_pt=2, opacity=0.12)
     # 0.5 line spacing between bullets (~9pt for 18pt font)
     bullet_line_spacing = Pt(9)
     dynamic_font = _dynamic_body_font_size(lines)
@@ -1041,6 +1171,21 @@ def build_presentation_bytes(
     ppt_payload = synthesis.get("ppt_payload", [])
     if not isinstance(ppt_payload, list):
         ppt_payload = []
+
+    # Apply enforcement BEFORE any rendering path (pptxgenjs or python-pptx)
+    ppt_payload = apply_deck_enforcements(
+        ppt_payload,
+        coerce_list=lambda v: coerce_clean_list(v, 9999, 5000),
+        sanitize_text=lambda v: sanitize_text(v, 40),
+        sanitize_header=sanitize_header,
+        parse_numeric=parse_numeric,
+        partition_start_after_payload_index=2,
+        partition_group_size=5,
+        bullet_min_words=14,
+    )
+    # Update synthesis with enforced payload for downstream renderers
+    synthesis = dict(synthesis)
+    synthesis["ppt_payload"] = ppt_payload
     total_slides_est = max(1, len(ppt_payload))
 
     # ── Try pptxgenjs path (higher visual quality) ──────────────────────────
@@ -1089,20 +1234,10 @@ def build_presentation_bytes(
     _add_title_slide(presentation, title, subtitle, sanitize_header=sanitize_header, template_first_layout=None, palette=palette)
     total_slides = 1
 
+    # ppt_payload already enforced above (before pptxgenjs attempt)
     ppt_payload = synthesis.get("ppt_payload", [])
     if not isinstance(ppt_payload, list):
         ppt_payload = []
-
-    ppt_payload = apply_deck_enforcements(
-        ppt_payload,
-        coerce_list=lambda v: coerce_clean_list(v, 9999, 5000),
-        sanitize_text=lambda v: sanitize_text(v, 40),
-        sanitize_header=sanitize_header,
-        parse_numeric=parse_numeric,
-        partition_start_after_payload_index=2,
-        partition_group_size=5,
-        bullet_min_words=14,
-    )
 
     def _is_real_bullet(b: str) -> bool:
         t = (b or "").strip()
@@ -1143,7 +1278,11 @@ def build_presentation_bytes(
             if not real_bullets:
                 continue
             # TOC/agenda slides: allow more bullets per slide so contents stay on one slide
-            bullets_per_chunk = 25 if _looks_like_toc_header(header) else max_bullets_per_slide
+            # Otherwise, dynamically compute based on content density
+            if _looks_like_toc_header(header):
+                bullets_per_chunk = 25
+            else:
+                bullets_per_chunk = max_bullets_for_content(bullets, slide_type=slide_type)
             bullet_chunks: list[list[str]] = []
             for i in range(0, len(bullets), bullets_per_chunk):
                 bullet_chunks.append(bullets[i : i + bullets_per_chunk])
@@ -1197,7 +1336,7 @@ def build_presentation_bytes(
                 columns if isinstance(columns, list) else [],
                 sanitize_header=sanitize_header,
                 coerce_clean_list=coerce_clean_list,
-                max_bullets=max_bullets_per_slide_blueprint,
+                max_bullets=max_bullets_for_blueprint(bullets, slide_type="two_column"),
                 palette=palette,
             )
             created_slide = presentation.slides[-1]
@@ -1232,13 +1371,14 @@ def build_presentation_bytes(
                 if cap:
                     fallback_lines = [cap, *fallback_lines]
                 if fallback_lines:
+                    img_limit = max_bullets_for_content(fallback_lines, slide_type="image_with_text")
                     _add_bullet_slide(
                         presentation,
                         header,
-                        fallback_lines[:max_bullets_per_slide],
+                        fallback_lines[:img_limit],
                         sanitize_header=sanitize_header,
                         coerce_clean_list=coerce_clean_list,
-                        max_bullets=max_bullets_per_slide,
+                        max_bullets=img_limit,
                         palette=palette,
                     )
                     created_slide = presentation.slides[-1]
@@ -1284,7 +1424,7 @@ def build_presentation_bytes(
             if bullet_chunks:
                 num_chunks = len(bullet_chunks)
                 slides_added_this_payload = num_chunks
-                chunk_max_bullets = slide.get("_max_bullets_per_chunk", max_bullets_per_slide)
+                chunk_max_bullets = slide.get("_max_bullets_per_chunk", max_bullets_for_content(bullets, slide_type=slide_type))
                 for idx, chunk in enumerate(bullet_chunks):
                     part_header = f"{header} ({idx + 1}/{num_chunks})" if num_chunks > 1 else header
                     _add_bullet_slide(
@@ -1304,13 +1444,14 @@ def build_presentation_bytes(
                 if num_chunks > 1:
                     created_slide = None
             else:
+                dynamic_limit = max_bullets_for_content(bullets, slide_type=slide_type)
                 _add_bullet_slide(
                     presentation,
                     header,
-                    bullets[:max_bullets_per_slide],
+                    bullets[:dynamic_limit],
                     sanitize_header=sanitize_header,
                     coerce_clean_list=coerce_clean_list,
-                    max_bullets=max_bullets_per_slide,
+                    max_bullets=dynamic_limit,
                     palette=palette,
                 )
                 created_slide = presentation.slides[-1]
@@ -1334,13 +1475,14 @@ def build_presentation_bytes(
             total_slides += slides_added_this_payload
 
     if total_slides == 1 and isinstance(correlated, dict):
+        fallback_bullets = _coerce_list(correlated.get("current_state"))
         _add_bullet_slide(
             presentation,
             "Current State",
-            _coerce_list(correlated.get("current_state")),
+            fallback_bullets,
             sanitize_header=sanitize_header,
             coerce_clean_list=coerce_clean_list,
-            max_bullets=max_bullets_per_slide,
+            max_bullets=max_bullets_for_content(fallback_bullets, slide_type="bullet_standard"),
             palette=palette,
         )
         total_slides += 1

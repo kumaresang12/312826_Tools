@@ -81,9 +81,9 @@ input_schema:
             max_tokens:
               type: integer
               minimum: 512
-              maximum: 32000
+              maximum: 100000
               description: 'Max LLM output tokens for the final summary response. Runtime is additionally clamped by CUMULATIVE_SUMMARY_MAX_OUTPUT_TOKENS_PER_CALL.'
-              default: 2500
+              default: 16000
 examples:
   - tenant_id: 'acme'
     region: 'us-east-1'

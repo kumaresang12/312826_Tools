@@ -138,7 +138,7 @@ input_schema:
               minimum: 512
               maximum: 128000
               description: 'Max LLM output tokens. Modern models support up to 128k output.'
-              default: 4096
+              default: 100000
         - anyOf:
             - required: ['chat_history']
             - required: ['agent_outputs']
