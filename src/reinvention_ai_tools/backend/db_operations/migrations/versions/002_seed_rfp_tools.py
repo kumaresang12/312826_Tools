@@ -18,8 +18,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+
     # --- Tool: generateCumulativeSummary ---
-    op.execute(
+    bind.exec_driver_sql(
         """
         INSERT INTO tool_registry (
             tool_id, version, registration_type,
@@ -44,7 +46,7 @@ def upgrade() -> None:
     )
 
     # --- Tool: generatePresentationClaudeSkills ---
-    op.execute(
+    bind.exec_driver_sql(
         """
         INSERT INTO tool_registry (
             tool_id, version, registration_type,
@@ -69,7 +71,7 @@ def upgrade() -> None:
     )
 
     # --- Tool: generateSummary ---
-    op.execute(
+    bind.exec_driver_sql(
         """
         INSERT INTO tool_registry (
             tool_id, version, registration_type,
@@ -94,7 +96,7 @@ def upgrade() -> None:
     )
 
     # --- Tenant: riai-sec ---
-    op.execute(
+    bind.exec_driver_sql(
         """
         INSERT INTO tenant_settings (
             tenant_id,
