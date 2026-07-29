@@ -13,6 +13,9 @@ from reinvention_ai_tools.backend.db_operations.database import Base
 
 # Import all models so Base.metadata is populated
 from reinvention_ai_tools.backend.data_models import admin  # noqa: F401
+from reinvention_ai_tools.backend.data_models import artifact  # noqa: F401
+from reinvention_ai_tools.backend.data_models import lineage  # noqa: F401
+from reinvention_ai_tools.backend.data_models import tenant  # noqa: F401
 
 config = context.config
 
