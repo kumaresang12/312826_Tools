@@ -20,7 +20,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # Fresh deploys create tool_registry via bootstrap create_all (before alembic),
+    # Fresh deploys create tool_registry via create_all in env.py (before migrations),
     # with notify_on_completion already on the model. Only alter existing tables.
     conn = op.get_bind()
     inspector = inspect(conn)
