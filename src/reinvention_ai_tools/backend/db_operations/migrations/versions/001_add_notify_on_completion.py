@@ -20,13 +20,16 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    # Check if column already exists (handles environments where it was added manually)
+    # Fresh deploys create tool_registry via create_all in env.py (before migrations),
+    # with notify_on_completion already on the model. Only alter existing tables.
     conn = op.get_bind()
     inspector = inspect(conn)
+    if "tool_registry" not in inspector.get_table_names():
+        return
+
     columns = [col["name"] for col in inspector.get_columns("tool_registry")]
 
     if "notify_on_completion" not in columns:
-        # Add the notify_on_completion column with default false
         op.add_column(
             "tool_registry",
             sa.Column(
@@ -49,4 +52,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_column("tool_registry", "notify_on_completion")
+    conn = op.get_bind()
+    inspector = inspect(conn)
+    if "tool_registry" not in inspector.get_table_names():
+        return
+
+    columns = [col["name"] for col in inspector.get_columns("tool_registry")]
+    if "notify_on_completion" in columns:
+        op.drop_column("tool_registry", "notify_on_completion")

@@ -13,6 +13,9 @@ from reinvention_ai_tools.backend.db_operations.database import Base
 
 # Import all models so Base.metadata is populated
 from reinvention_ai_tools.backend.data_models import admin  # noqa: F401
+from reinvention_ai_tools.backend.data_models import artifact  # noqa: F401
+from reinvention_ai_tools.backend.data_models import lineage  # noqa: F401
+from reinvention_ai_tools.backend.data_models import tenant  # noqa: F401
 
 config = context.config
 
@@ -54,6 +57,12 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        # First deploy: create missing tables before alter/seed migrations.
+        # Idempotent on existing DBs (create_all only adds absent tables).
+        # Use an explicit transaction for SQLAlchemy 1.4/2.x portability.
+        with connection.begin():
+            Base.metadata.create_all(bind=connection)
+
         context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():
