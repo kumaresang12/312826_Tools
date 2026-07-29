@@ -59,8 +59,9 @@ def run_migrations_online() -> None:
     with connectable.connect() as connection:
         # First deploy: create missing tables before alter/seed migrations.
         # Idempotent on existing DBs (create_all only adds absent tables).
-        Base.metadata.create_all(bind=connection)
-        connection.commit()
+        # Use an explicit transaction for SQLAlchemy 1.4/2.x portability.
+        with connection.begin():
+            Base.metadata.create_all(bind=connection)
 
         context.configure(connection=connection, target_metadata=target_metadata)
 
