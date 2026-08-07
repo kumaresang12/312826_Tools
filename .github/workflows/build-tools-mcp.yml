@@ -29,7 +29,7 @@ jobs:
     name: Build & Publish
     uses: Accenture-NEU/312826_ci-cd/.github/workflows/py-build-publish.yml@dev
     with:
-      app-name: tools-mcp
+      app-name: tools-mcp-server
       ecr-repository: reinvention-ai/tools-mcp-server
       working-directory: '.'
       python-version: '3.12'
